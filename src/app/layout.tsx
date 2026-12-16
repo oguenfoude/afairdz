@@ -17,43 +17,52 @@ export const viewport: Viewport = {
   themeColor: "#222355",
 };
 
+const SITE_URL = "https://afairdz.vercel.app";
+const SITE_TITLE = "طقم ساعة رجالية فاخرة + خاتم وبراسلي مجاناً — 1600 دج | Affaire DZ";
+const SITE_DESCRIPTION =
+  "عرض حصري من Affaire DZ: طقم ساعة رجالية فاخرة + خاتم ستانلس + براسلي أنيق داخل علبة إهداء بـ 1600 دج فقط. توصيل لـ 58 ولاية والدفع بعد المعاينة عند الاستلام.";
+
 export const metadata: Metadata = {
-  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || "https://affaire-dz.com"),
-  title: "تخفيض من 300اف الى 150 الف لمدة 3ايام",
-  description: "عرض حصري من Affaire DZ: ساعة كوارتز فاخرة + خاتم ستانلس + براسلي أنيق داخل علبة إهداء بـ 1600 دج فقط. توصيل لـ 58 ولاية بأسعار مخفّضة والدفع بعد المعاينة عند الاستلام.",
+  metadataBase: new URL(SITE_URL),
+  title: SITE_TITLE,
+  description: SITE_DESCRIPTION,
+  applicationName: "Affaire DZ",
   keywords: "Affaire DZ, ساعات رجالية الجزائر, طقم ساعة وخاتم وبراسلي, ساعة 1600 دج, توصيل 58 ولاية, الدفع عند الاستلام",
+  alternates: {
+    canonical: "/",
+  },
+  robots: {
+    index: true,
+    follow: true,
+  },
   icons: {
     icon: "/logo.png",
     shortcut: "/logo.png",
     apple: "/logo.png",
   },
   openGraph: {
-    title: "تخفيض من 300اف الى 150 الف لمدة 3ايام",
-    description: "عرض حصري من Affaire DZ: ساعة كوارتز أصلية + خاتم ستانلس + براسلي أنيق داخل علبة إهداء. توصيل 58 ولاية والدفع عند الاستلام بعد المعاينة.",
+    url: `${SITE_URL}/`,
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
     siteName: "Affaire DZ",
     images: [
       {
-        url: "/logo.png",
-        width: 1024,
-        height: 558,
-        alt: "Affaire DZ Logo"
+        url: "/og-image.png",
+        width: 1200,
+        height: 630,
+        type: "image/png",
+        alt: "طقم ساعة رجالية فاخرة مع خاتم وبراسلي في علبة إهداء — Affaire DZ",
       },
-      {
-        url: "/images/products/24.webp",
-        width: 800,
-        height: 800,
-        alt: "طقم ساعة يد رجالية - Affaire DZ"
-      }
     ],
     locale: "ar_DZ",
     type: "website",
   },
   twitter: {
     card: "summary_large_image",
-    title: "تخفيض من 300اف الى 150 الف لمدة 3ايام",
-    description: "ساعة كوارتز فاخرة + خاتم وبراسلي داخل علبة بـ 1600 دج فقط. الدفع عند الاستلام.",
-    images: ["/logo.png"],
-  }
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+    images: ["/og-image.png"],
+  },
 };
 
 export default function RootLayout({
