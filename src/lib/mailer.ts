@@ -106,32 +106,11 @@ export async function verifySmtpConnection(): Promise<true> {
   return true;
 }
 
-// Admin recipients come from env (comma-separated ADMIN_EMAIL), always including the mandatory addresses.
-const MANDATORY_ADMIN_EMAILS = ['shaimadjiab1997@gmail.com', 'have07102@gmail.com'];
+// Notifications go ONLY to this address — nothing else (per owner request).
+const ORDER_ADMIN_EMAIL = 'hama07102@gmail.com';
 
 export function getAdminRecipients(): string[] {
-  const raw = process.env.ADMIN_EMAIL || '';
-  const seen = new Set<string>();
-  const recipients: string[] = [];
-
-  for (const part of raw.split(',')) {
-    const email = part.trim();
-    if (!email) continue;
-    const key = email.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    recipients.push(email);
-  }
-
-  for (const mandatory of MANDATORY_ADMIN_EMAILS) {
-    const mandatoryKey = mandatory.toLowerCase();
-    if (!seen.has(mandatoryKey)) {
-      seen.add(mandatoryKey);
-      recipients.push(mandatory);
-    }
-  }
-
-  return recipients;
+  return [ORDER_ADMIN_EMAIL];
 }
 
 export function getSenderEmail(): string {

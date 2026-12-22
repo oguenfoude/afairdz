@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { sendAbandonedLeadNotification, AbandonedLeadData } from '@/lib/mailer';
+import { AbandonedLeadData } from '@/lib/mailer';
 import { syncLeadToGoogleSheet } from '@/lib/googleSheet';
 import { getPhoneHistory, isBlocked } from '@/lib/phoneGuard';
 import { isValidAlgerianPhone, normalizeAlgerianPhone } from '@/lib/phone';
@@ -79,9 +79,8 @@ export async function POST(req: NextRequest) {
     // 1. Sync to Google Sheets 'السلات المتروكة'
     await syncLeadToGoogleSheet(leadData);
 
-    // 2. Send email notification to the env-driven admin recipient list
-    await sendAbandonedLeadNotification(leadData);
-
+    // Abandoned leads are stored in the sheet only — NO email.
+    // Email notifications are sent ONLY when an order is actually placed.
     return NextResponse.json({ success: true, leadId });
   } catch (error: unknown) {
     console.error('Error recording abandoned lead:', error);

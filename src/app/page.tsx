@@ -444,7 +444,7 @@ export default function AlgerianWatchLandingPage() {
       // This is the ONLY trackFBPixel('Purchase') call in the app and it is
       // blocked here + by per-orderId once-guards in isPurchasePixelAlreadyFired().
       const isDuplicateOrder = data.isDuplicate === true;
-      if (!isDuplicateOrder && data.orderId) {
+      if (data.success === true && !isDuplicateOrder && data.orderId) {
         const orderId = String(data.orderId);
         if (!isPurchasePixelAlreadyFired(orderId)) {
           trackFBPixel(
