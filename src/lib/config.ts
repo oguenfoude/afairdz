@@ -17,7 +17,6 @@ export const SITE_CONFIG = {
       'عرض من Affaire DZ: ساعة كوارتز أنيقة مع خاتم ستانلس ستيل وبراسلي كلاسيكي داخل علبة هدايا مجانية. الدفع عند الاستلام بعد المعاينة، توصيل لجميع الولايات خلال 24–48 ساعة، وضمان التبديل.',
     priceDzd: parsePositiveInt(process.env.NEXT_PUBLIC_PRODUCT_PRICE, 1600),
     originalPriceDzd: parsePositiveInt(process.env.NEXT_PUBLIC_PRODUCT_ORIGINAL_PRICE, 3200),
-    extraItemDiscountPercent: 20,
     currency: process.env.NEXT_PUBLIC_FACEBOOK_PIXEL_CURRENCY || 'DZD',
   },
   trustBadges: [

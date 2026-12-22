@@ -916,7 +916,7 @@ export default function AlgerianWatchLandingPage() {
               </div>
             </div>
 
-            {/* Quantity selector — extra items 20% off */}
+            {/* Quantity selector — bundle totals */}
             <div>
               <label className="block text-sm font-bold text-slate-900 mb-1.5">الكمية <span className="text-[#DC2626]">*</span></label>
               <div className="grid grid-cols-3 gap-2">
@@ -932,14 +932,11 @@ export default function AlgerianWatchLandingPage() {
                         : 'border-slate-200 bg-slate-50'
                     }`}
                   >
-                    <span className="block text-sm font-black text-slate-900">
-                      {option.quantity === 1 ? '1 قطعة' : `${option.quantity} قطع`}
-                    </span>
-                    <span className="block text-xs font-bold text-[#DC2626] mt-0.5">
-                      {formatDzd(option.subtotal)}
+                    <span className="block text-xs sm:text-sm font-black text-slate-900 leading-tight">
+                      {option.quantity === 1 ? '1 قطعة' : `${option.quantity} قطع`} — {formatDzd(option.subtotal)}
                     </span>
                     {option.discount > 0 && (
-                      <span className="block text-[10px] font-bold text-slate-400 line-through">
+                      <span className="block text-[10px] font-bold text-slate-400 line-through mt-0.5">
                         {formatDzd(option.originalTotal)}
                       </span>
                     )}
@@ -947,7 +944,7 @@ export default function AlgerianWatchLandingPage() {
                 ))}
               </div>
               <p className="mt-1.5 text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-100 rounded-lg px-3 py-2">
-                القطعة الثانية بخصم 20% — نفس رسوم التوصيل
+                قطعتان بـ 3,000 دج · 3 قطع بـ 4,500 دج — نفس رسوم التوصيل
               </p>
             </div>
 

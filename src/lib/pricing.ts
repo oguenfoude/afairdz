@@ -3,6 +3,13 @@ import { SITE_CONFIG } from './config';
 export const QUANTITY_OPTIONS = [1, 2, 3] as const;
 export type QuantityOption = (typeof QUANTITY_OPTIONS)[number];
 
+export const DEFAULT_BASE_PRICE_DZD = 1600;
+export const QUANTITY_TOTAL_PRICES_DZD: Record<QuantityOption, number> = {
+  1: 1600,
+  2: 3000,
+  3: 4500,
+};
+
 export interface PricingBreakdown {
   quantity: number;
   unitPrice: number;
@@ -15,8 +22,9 @@ export interface PricingBreakdown {
 }
 
 /**
- * First item is full price; every extra item gets extraItemDiscountPercent off
- * (e.g. 1600 -> extra item 1280). Delivery is charged once.
+ * Bundle totals: 1 piece = 1,600 دج, 2 pieces = 3,000 دج, 3 pieces = 4,500 دج.
+ * The base price comes from config for qty 1; tiers scale proportionally if the
+ * base price is overridden via env. Delivery is charged once.
  * originalTotal uses the struck original price (e.g. 1600 -> 3200 per item).
  */
 export function computePricing(
@@ -32,11 +40,14 @@ export function computePricing(
     Number.isFinite(originalUnitPrice) && originalUnitPrice > 0
       ? Math.round(originalUnitPrice)
       : SITE_CONFIG.product.originalPriceDzd;
-  const discountedExtraUnitPrice = Math.round(
-    safeUnitPrice * (1 - SITE_CONFIG.product.extraItemDiscountPercent / 100)
-  );
+  const tierTotal = QUANTITY_TOTAL_PRICES_DZD[safeQuantity as QuantityOption];
+  const subtotal = safeQuantity === 1
+    ? safeUnitPrice
+    : safeUnitPrice === DEFAULT_BASE_PRICE_DZD
+      ? tierTotal
+      : Math.round((safeUnitPrice * tierTotal) / DEFAULT_BASE_PRICE_DZD);
+  const discountedExtraUnitPrice = safeQuantity === 1 ? safeUnitPrice : Math.round(subtotal / safeQuantity);
   const originalTotal = Math.max(safeOriginalUnitPrice, safeUnitPrice) * safeQuantity;
-  const subtotal = safeUnitPrice + (safeQuantity - 1) * discountedExtraUnitPrice;
   const discount = originalTotal - subtotal;
   const safeDeliveryFee = Number.isFinite(deliveryFee) && deliveryFee > 0 ? Math.round(deliveryFee) : 0;
 

@@ -43,7 +43,9 @@ export const FALLBACK_PACKAGES: PackageOffer[] = QUANTITY_OPTIONS.map((quantity)
     totalPrice: pricing.subtotal,
     originalTotal: pricing.originalTotal,
     savings: pricing.discount,
-    bonus: pricing.discount > 0 ? `خصم ${pricing.discount} دج` : '',
+    bonus: quantity === 1
+      ? `${pricing.subtotal} دج`
+      : `${pricing.subtotal} دج (توفير ${pricing.discount} دج)`,
   };
 });
 
