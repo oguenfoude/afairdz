@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { google } from 'googleapis';
 import { OrderData, AbandonedLeadData } from './mailer';
+import { normalizeAlgerianPhone } from './phone';
 
 const SHEET_SPREADSHEET_ID = '13dbk2BahMTNl7fZgrjpwKMru8XvPnhpSX-AqTsysYkk';
 
@@ -257,4 +258,56 @@ export async function syncLeadToGoogleSheet(lead: AbandonedLeadData): Promise<vo
   } catch (sheetErr) {
     console.error('⚠️ [Google Sheet Lead Sync Error]:', sheetErr);
   }
+}
+
+/**
+ * Persistent duplicate guard (serverless-safe):
+ * look up an existing order in the Google Sheet by normalized phone number.
+ * Returns the existing order shaped like OrderData for the duplicate screen.
+ */
+export async function findExistingOrderByPhone(phone: string): Promise<OrderData | null> {
+  const target = normalizeAlgerianPhone(phone);
+  if (!/^0[567]\d{8}$/.test(target)) return null;
+  try {
+    const res = await sheets.spreadsheets.values.get({
+      spreadsheetId: SHEET_SPREADSHEET_ID,
+      range: 'الطلبات المؤكدة!A:P',
+      valueRenderOption: 'FORMATTED_VALUE',
+    });
+    const rows = res.data.values || [];
+    // scan newest first
+    for (let i = rows.length - 1; i >= 1; i--) {
+      const row = rows[i] || [];
+      const rawPhone = String(row[3] || '');
+      if (!rawPhone) continue;
+      const rowPhone = normalizeAlgerianPhone(rawPhone);
+      if (rowPhone !== target) continue;
+
+      const deliveryRaw = String(row[6] || '');
+      const modelNames = String(row[8] || '').split(' + ').map(n => n.trim()).filter(Boolean);
+      const orderId = String(row[0] || '');
+      return {
+        orderId,
+        fullName: String(row[2] || ''),
+        phone: rowPhone,
+        wilayaId: 0,
+        wilayaName: String(row[4] || ''),
+        communeName: String(row[5] || ''),
+        deliveryType: deliveryRaw.includes('مكتب') ? 'desk' : 'domicile',
+        addressDetails: String(row[7] || ''),
+        selectedModels: modelNames.length
+          ? modelNames.map((modelName, idx) => ({ modelId: `sheet-${i}-${idx}`, modelName, image: '/logo.png' }))
+          : [],
+        quantity: Number(row[9]) || 1,
+        productPrice: Number(row[10]) || 0,
+        deliveryFee: Number(row[11]) || 0,
+        totalPrice: Number(row[12]) || 0,
+        notes: String(row[14] || '') || undefined,
+        createdAt: String(row[1] || ''),
+      };
+    }
+  } catch (err) {
+    console.warn('⚠️ [Duplicate Sheet Lookup Error]', err);
+  }
+  return null;
 }

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { sendOrderNotification, OrderData, getAdminRecipients } from '@/lib/mailer';
-import { syncOrderToGoogleSheet, updateOrderEmailStatus } from '@/lib/googleSheet';
+import { syncOrderToGoogleSheet, updateOrderEmailStatus, findExistingOrderByPhone } from '@/lib/googleSheet';
 import { getPhoneHistory, isBlocked, recordOrderPhone, blockPhone, BLOCKED_MESSAGE } from '@/lib/phoneGuard';
 import { isValidAlgerianPhone, normalizeAlgerianPhone } from '@/lib/phone';
 import { sanitizeAttribution } from '@/lib/attribution';
@@ -124,6 +124,22 @@ export async function POST(req: NextRequest) {
       console.log(`[AntiSpam] Repeat order (from history) => PERMANENT BLOCK for Phone: ${cleanPhone}, original: ${historyRec.orderId}`);
       await blockPhone(cleanPhone, historyRec.orderId, 'repeat-order');
       return NextResponse.json({ error: BLOCKED_MESSAGE }, { status: 403 });
+    }
+
+    // Persistent duplicate guard: the in-memory guard above resets across serverless
+    // instances/restarts, so also check the authoritative Google Sheet before creating
+    // a new order. A phone number that already ordered cannot create another order,
+    // another row, another email or another Meta Purchase.
+    const existingSheetOrder = await findExistingOrderByPhone(cleanPhone);
+    if (existingSheetOrder) {
+      console.log(`[AntiSpam] Repeat order (from Google Sheet) for Phone: ${cleanPhone}, original: ${existingSheetOrder.orderId}`);
+      return NextResponse.json({
+        success: true,
+        isDuplicate: true,
+        orderId: existingSheetOrder.orderId,
+        order: existingSheetOrder,
+        message: 'طلبك مسجّل مسبقاً — سنتصل بك هاتفياً لتأكيد الشحن.'
+      });
     }
 
     const orderId = 'ORD-' + Math.floor(100000 + Math.random() * 900000);
