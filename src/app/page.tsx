@@ -7,9 +7,13 @@ import {
   ShoppingBag,
   Check,
   Gift,
-  Star,
   ChevronLeft,
-  ChevronRight
+  ChevronRight,
+  Truck,
+  RefreshCw,
+  MessageCircle,
+  Wallet,
+  Package
 } from 'lucide-react';
 import {
   wilayas,
@@ -19,7 +23,11 @@ import {
   Commune
 } from '@/data/wilayas';
 import { trackFBPixel } from '@/components/FacebookPixel';
-import { FALLBACK_MODELS, FALLBACK_PACKAGES, FALLBACK_SETTINGS } from '@/lib/fallback';
+import { FALLBACK_MODELS, FALLBACK_SETTINGS, type FeeOverride } from '@/lib/fallback';
+import { SITE_CONFIG, formatDzd, getWhatsAppUrl, getWhatsAppOrderMessage } from '@/lib/config';
+import { computePricing, getQuantityPricing } from '@/lib/pricing';
+import { sanitizePhoneInput, isValidAlgerianPhone, normalizeAlgerianPhone } from '@/lib/phone';
+import { captureAttribution, getEventId } from '@/lib/attribution';
 
 interface WatchModel {
   id: string | number;
@@ -46,12 +54,14 @@ interface OrderSuccessData {
   communeName: string;
   deliveryType: string;
   addressDetails?: string;
+  quantity: number;
+  productPrice?: number;
+  deliveryFee?: number;
+  discount?: number;
   totalPrice: number;
   selectedModels: OrderSuccessModel[];
   isDuplicate?: boolean;
 }
-
-const generateOrderId = () => 'ORD-' + Date.now().toString().slice(-6);
 
 const setHasOrderedCookie = () => {
   if (typeof document !== 'undefined') {
@@ -62,11 +72,15 @@ const setHasOrderedCookie = () => {
 const isPurchasePixelAlreadyFired = (orderId: string): boolean => {
   if (typeof window === 'undefined') return true;
   const firedKey = `pixel_purchase_${orderId}`;
-  if (localStorage.getItem(firedKey) === 'true' || sessionStorage.getItem(firedKey) === 'true') {
-    return true;
+  try {
+    if (localStorage.getItem(firedKey) === 'true' || sessionStorage.getItem(firedKey) === 'true') {
+      return true;
+    }
+    localStorage.setItem(firedKey, 'true');
+    sessionStorage.setItem(firedKey, 'true');
+  } catch {
+    /* storage unavailable: rely on caller's in-memory guards */
   }
-  localStorage.setItem(firedKey, 'true');
-  sessionStorage.setItem(firedKey, 'true');
   return false;
 };
 
@@ -74,9 +88,9 @@ export default function AlgerianWatchLandingPage() {
   const [selectedModel, setSelectedModel] = useState<WatchModel | null>(null);
   const [availableModels, setAvailableModels] = useState<WatchModel[]>(FALLBACK_MODELS);
   const [modelsLoading, setModelsLoading] = useState(false);
-  const [packages, setPackages] = useState<{ totalPrice: number; originalTotal: number }[]>(FALLBACK_PACKAGES);
   const [notices, setNotices] = useState(FALLBACK_SETTINGS.notices ?? '');
-  const [feeOverrides, setFeeOverrides] = useState<{ wilayaId: number; communeId?: number; home?: number; office?: number }[]>([]);
+  const [feeOverrides, setFeeOverrides] = useState<FeeOverride[]>([]);
+  const [quantity, setQuantity] = useState<number>(1);
 
   // Form Inputs
   const [fullName, setFullName] = useState('');
@@ -110,11 +124,14 @@ export default function AlgerianWatchLandingPage() {
         .filter((m: WatchModel) => m.available !== false)
         .sort((a: WatchModel, b: WatchModel) => (a.order || 0) - (b.order || 0));
       setAvailableModels(avail);
-      if (Array.isArray(settingsData?.packages)) setPackages(settingsData.packages);
       if (typeof settingsData?.notices === 'string') setNotices(settingsData.notices);
       if (Array.isArray(feesData)) setFeeOverrides(feesData);
       setModelsLoading(false);
     }).catch(() => setModelsLoading(false));
+  }, []);
+
+  useEffect(() => {
+    captureAttribution();
   }, []);
 
   const displayModel = selectedModel ?? availableModels[previewIndex] ?? FALLBACK_MODELS[0];
@@ -151,7 +168,7 @@ export default function AlgerianWatchLandingPage() {
   const onTouchEndEvent = () => {
     if (!touchStart || !touchEnd) return;
     const distance = touchStart - touchEnd;
-    
+
     // In RTL, swiping left (finger moves left, distance > 0) usually goes to next
     if (distance > 50) handleNextImage();
     if (distance < -50) handlePrevImage();
@@ -159,7 +176,11 @@ export default function AlgerianWatchLandingPage() {
 
   // References
   const formSectionRef = useRef<HTMLDivElement>(null);
+  const firstInputRef = useRef<HTMLInputElement>(null);
+  const isSubmittingRef = useRef(false);
   const hasFiredPixelRef = useRef(false);
+  const viewContentFiredRef = useRef(false);
+  const initiateCheckoutFiredRef = useRef(false);
   const isOrderCompletedRef = useRef(false);
   const loggedLeadsRef = useRef<Set<string>>(new Set());
 
@@ -172,6 +193,23 @@ export default function AlgerianWatchLandingPage() {
       import('canvas-confetti').then(m => m.default({ particleCount: 150, spread: 80, origin: { y: 0.5 } })).catch(() => {});
     }
   }, [orderSuccess]);
+
+  // ViewContent once on product page load
+  useEffect(() => {
+    if (viewContentFiredRef.current) return;
+    viewContentFiredRef.current = true;
+    trackFBPixel(
+      'ViewContent',
+      {
+        value: SITE_CONFIG.product.priceDzd,
+        currency: SITE_CONFIG.product.currency,
+        content_name: SITE_CONFIG.product.title,
+        content_type: 'product',
+        content_ids: [String(FALLBACK_MODELS[0]?.id ?? 'watch')],
+      },
+      { eventID: getEventId('ViewContent') }
+    );
+  }, []);
 
   const currentWilaya = wilayaId ? getWilayaById(Number(wilayaId)) : undefined;
   const communesList: Commune[] = wilayaId ? getAllCommunesForWilaya(Number(wilayaId)) : [];
@@ -187,44 +225,95 @@ export default function AlgerianWatchLandingPage() {
   const deskFee = communeOverride?.office ?? wilayaOverride?.office ?? currentCommune?.stop_desk?.fee_da ?? 450;
   const currentDeliveryFee = deliveryType === 'desk' ? deskFee : domicileFee;
 
-  // Admin packages win: first package = single-watch price shown on landing
-  const productPrice = packages[0]?.totalPrice ?? 1600;
-  const originalPrice = packages[0]?.originalTotal ?? 3200;
-  const totalPrice = productPrice + currentDeliveryFee;
-
   const hasLocation = Boolean(wilayaId && communeName);
-  const cleanPhone = phone.trim().replace(/[\s\-]/g, '');
+  const pricing = computePricing(
+    quantity,
+    SITE_CONFIG.product.priceDzd,
+    hasLocation ? currentDeliveryFee : 0
+  );
+  const totalPrice = pricing.totalPrice;
+  const quantityOptions = getQuantityPricing();
+
+  const fireInitiateCheckout = () => {
+    if (initiateCheckoutFiredRef.current) return;
+    initiateCheckoutFiredRef.current = true;
+    const contentIds = selectedModel
+      ? [String(selectedModel.id)]
+      : availableModels.slice(0, 1).map(m => String(m.id));
+    trackFBPixel(
+      'InitiateCheckout',
+      {
+        value: pricing.subtotal,
+        currency: SITE_CONFIG.product.currency,
+        num_items: quantity,
+        content_name: SITE_CONFIG.product.title,
+        content_type: 'product',
+        content_ids: contentIds.length > 0 ? contentIds : [String(FALLBACK_MODELS[0]?.id ?? 'watch')],
+      },
+      { eventID: getEventId('InitiateCheckout') }
+    );
+  };
+
+  const scrollToCheckout = () => {
+    formSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const focusCheckoutForm = () => {
+    scrollToCheckout();
+    window.setTimeout(() => {
+      firstInputRef.current?.focus({ preventScroll: true });
+    }, 350);
+  };
+
+  const handleHeroCta = () => {
+    fireInitiateCheckout();
+    scrollToCheckout();
+  };
+
+  const handleWhatsAppClick = () => {
+    fireInitiateCheckout();
+    const url = getWhatsAppUrl(getWhatsAppOrderMessage());
+    if (url) {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    } else {
+      focusCheckoutForm();
+    }
+  };
 
   const logAbandonedLead = (stage: string) => {
     if (isOrderCompletedRef.current) return;
     if (typeof window !== 'undefined') {
-      if (localStorage.getItem('hasOrdered') === 'true' || document.cookie.includes('hasOrdered=true')) {
-        return;
+      try {
+        if (localStorage.getItem('hasOrdered') === 'true' || document.cookie.includes('hasOrdered=true')) {
+          return;
+        }
+      } catch {
+        /* storage unavailable */
       }
     }
 
-    // Strict validation: must have filled ALL form fields completely, including model!
+    // Strict validation: required form fields must be valid (address is optional).
     if (
       !selectedModel ||
       fullName.trim().length < 2 ||
-      !/^(0)(5|6|7)[0-9]{8}$/.test(cleanPhone) ||
+      !isValidAlgerianPhone(phone) ||
       !wilayaId ||
-      !communeName ||
-      addressDetails.trim().length < 2
+      !communeName
     ) {
       return;
     }
 
-    if (loggedLeadsRef.current.has(cleanPhone)) return;
-    loggedLeadsRef.current.add(cleanPhone);
+    const normalizedPhone = normalizeAlgerianPhone(phone);
+    if (loggedLeadsRef.current.has(normalizedPhone)) return;
+    loggedLeadsRef.current.add(normalizedPhone);
 
     const payload = {
       fullName: fullName.trim(),
-      phone: cleanPhone,
+      phone: normalizedPhone,
       wilayaName: currentWilaya ? currentWilaya.wilaya_name : '',
       communeName: communeName || '',
       deliveryType,
-      addressDetails: addressDetails.trim(),
+      addressDetails: deliveryType === 'domicile' ? addressDetails.trim() : '',
       selectedModels: [{
         modelId: selectedModel.id,
         modelName: selectedModel.name,
@@ -259,13 +348,13 @@ export default function AlgerianWatchLandingPage() {
   };
 
   useEffect(() => {
-    // Only capture when ALL fields are fully filled and the user leaves without ordering
-    const isFormFullyFilled = 
-      fullName.trim().length >= 2 && 
-      /^(0)(5|6|7)[0-9]{8}$/.test(cleanPhone) && 
+    // Only capture when all required fields are valid and the user leaves without ordering
+    const isFormFullyFilled =
+      Boolean(selectedModel) &&
+      fullName.trim().length >= 2 &&
+      isValidAlgerianPhone(phone) &&
       Boolean(wilayaId) &&
-      Boolean(communeName) &&
-      addressDetails.trim().length >= 2;
+      Boolean(communeName);
 
     const handleLeave = () => {
       if (isFormFullyFilled && !isOrderCompletedRef.current) {
@@ -289,48 +378,49 @@ export default function AlgerianWatchLandingPage() {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phone, fullName, wilayaId, communeName, deliveryType, selectedModel, addressDetails, cleanPhone]);
+  }, [phone, fullName, wilayaId, communeName, deliveryType, selectedModel, addressDetails, quantity]);
 
   const handleSubmitOrder = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isSubmitting) return;
-
-    // Immediately stop abandoned lead tracking when order is submitted
-    isOrderCompletedRef.current = true;
+    if (isSubmittingRef.current) return;
 
     setErrorMessage('');
 
-    if (!fullName.trim()) { setErrorMessage('يرجى إدخال الاسم واللقب.'); return; }
     if (!selectedModel) { setErrorMessage('يرجى اختيار الموديل المطلوب أولاً.'); return; }
-    const model = selectedModel;
-    if (!/^(0)(5|6|7)[0-9]{8}$/.test(cleanPhone)) { setErrorMessage('يرجى إدخال رقم هاتف جزائري صحيح.'); return; }
+    if (fullName.trim().length < 2) { setErrorMessage('يرجى إدخال الاسم واللقب.'); return; }
+    if (!isValidAlgerianPhone(phone)) { setErrorMessage('يرجى إدخال رقم هاتف جزائري صحيح (05 / 06 / 07 أو +213).'); return; }
     if (!wilayaId) { setErrorMessage('يرجى اختيار ولاية التوصيل.'); return; }
     if (!communeName) { setErrorMessage('يرجى اختيار البلدية.'); return; }
-    if (!addressDetails.trim()) { setErrorMessage('يرجى كتابة العنوان بالتفصيل.'); return; }
 
-
+    // Immediately stop abandoned lead tracking when order is submitted
+    isOrderCompletedRef.current = true;
+    isSubmittingRef.current = true;
     setIsSubmitting(true);
 
-    try {
-      const orderPayload = {
-        fullName: fullName.trim(),
-        phone: cleanPhone,
-        wilayaId: Number(wilayaId),
-        wilayaName: currentWilaya ? currentWilaya.wilaya_name : '',
-        communeName,
-        deliveryType,
-        addressDetails: addressDetails.trim(),
-        quantity: 1,
-        productPrice,
-        deliveryFee: currentDeliveryFee,
-        totalPrice,
-        selectedModels: [{
-          modelId: model.id,
-          modelName: model.name,
-          image: model.image
-        }]
-      };
+    const model = selectedModel;
+    const orderPayload = {
+      fullName: fullName.trim(),
+      phone: normalizeAlgerianPhone(phone),
+      wilayaId: Number(wilayaId),
+      wilayaName: currentWilaya ? currentWilaya.wilaya_name : '',
+      communeName,
+      deliveryType,
+      addressDetails: deliveryType === 'domicile' ? addressDetails.trim() : '',
+      quantity: pricing.quantity,
+      productPrice: pricing.subtotal,
+      deliveryFee: currentDeliveryFee,
+      totalPrice: pricing.subtotal + currentDeliveryFee,
+      discount: pricing.discount,
+      unitPrice: pricing.unitPrice,
+      selectedModels: [{
+        modelId: model.id,
+        modelName: model.name,
+        image: model.image
+      }],
+      attribution: captureAttribution(),
+    };
 
+    try {
       const res = await fetch('/api/order', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -341,13 +431,17 @@ export default function AlgerianWatchLandingPage() {
       if (!res.ok) throw new Error(data.error || 'حدث خطأ أثناء تسجيل الطلب.');
 
       if (typeof window !== 'undefined') {
-        localStorage.setItem('hasOrdered', 'true');
+        try {
+          localStorage.setItem('hasOrdered', 'true');
+        } catch {
+          /* storage unavailable */
+        }
         setHasOrderedCookie();
       }
 
       // META-SAFETY: Fire Meta Pixel Purchase EXACTLY ONCE for real, non-duplicate orders.
       // Duplicate path (isDuplicate === true) MUST NEVER fire any pixel event.
-      // This is the ONLY trackFBPixel('Purchase') call in the app (verified) and it is
+      // This is the ONLY trackFBPixel('Purchase') call in the app and it is
       // blocked here + by per-orderId once-guards in isPurchasePixelAlreadyFired().
       const isDuplicateOrder = data.isDuplicate === true;
       if (!isDuplicateOrder && data.orderId) {
@@ -357,11 +451,11 @@ export default function AlgerianWatchLandingPage() {
             'Purchase',
             {
               value: orderPayload.totalPrice,
-              currency: process.env.NEXT_PUBLIC_FACEBOOK_PIXEL_CURRENCY || 'USD',
+              currency: SITE_CONFIG.product.currency,
               content_type: 'product',
-              content_name: model.name,
-              content_ids: [String(model.id)],
-              num_items: 1,
+              content_name: SITE_CONFIG.product.title,
+              content_ids: orderPayload.selectedModels.map(m => String(m.modelId)),
+              num_items: orderPayload.quantity,
               order_id: orderId
             },
             { eventID: orderId } // Critical Meta Deduplication Key
@@ -375,6 +469,7 @@ export default function AlgerianWatchLandingPage() {
         const orig = data.order as Partial<OrderSuccessData> & {
           fullName?: string; phone?: string; wilayaName?: string; communeName?: string;
           deliveryType?: string; addressDetails?: string; totalPrice?: number;
+          quantity?: number; productPrice?: number; deliveryFee?: number; discount?: number;
           selectedModels?: OrderSuccessData['selectedModels'];
         };
         setOrderSuccess({
@@ -385,6 +480,10 @@ export default function AlgerianWatchLandingPage() {
           communeName: typeof orig.communeName === 'string' && orig.communeName ? orig.communeName : orderPayload.communeName,
           deliveryType: typeof orig.deliveryType === 'string' && orig.deliveryType ? orig.deliveryType : orderPayload.deliveryType,
           addressDetails: typeof orig.addressDetails === 'string' ? orig.addressDetails : orderPayload.addressDetails,
+          quantity: typeof orig.quantity === 'number' && orig.quantity > 0 ? orig.quantity : orderPayload.quantity,
+          productPrice: typeof orig.productPrice === 'number' ? orig.productPrice : orderPayload.productPrice,
+          deliveryFee: typeof orig.deliveryFee === 'number' ? orig.deliveryFee : orderPayload.deliveryFee,
+          discount: typeof orig.discount === 'number' ? orig.discount : orderPayload.discount,
           totalPrice: typeof orig.totalPrice === 'number' ? orig.totalPrice : orderPayload.totalPrice,
           selectedModels: Array.isArray(orig.selectedModels) && orig.selectedModels.length > 0
             ? orig.selectedModels
@@ -392,17 +491,38 @@ export default function AlgerianWatchLandingPage() {
           isDuplicate: true
         });
       } else {
-        setOrderSuccess({ orderId: data.orderId, ...orderPayload, isDuplicate: isDuplicateOrder || false });
+        setOrderSuccess({
+          orderId: String(data.orderId),
+          fullName: orderPayload.fullName,
+          phone: orderPayload.phone,
+          wilayaName: orderPayload.wilayaName,
+          communeName: orderPayload.communeName,
+          deliveryType: orderPayload.deliveryType,
+          addressDetails: orderPayload.addressDetails,
+          quantity: orderPayload.quantity,
+          productPrice: orderPayload.productPrice,
+          deliveryFee: orderPayload.deliveryFee,
+          discount: orderPayload.discount,
+          totalPrice: orderPayload.totalPrice,
+          selectedModels: orderPayload.selectedModels,
+          isDuplicate: false
+        });
       }
     } catch (err: unknown) {
       const e = err as Error;
       setErrorMessage(e.message || 'حدث خطأ غير متوقع.');
     } finally {
+      isSubmittingRef.current = false;
       setIsSubmitting(false);
     }
   };
 
   if (orderSuccess) {
+    const deliveryLabel = orderSuccess.deliveryType === 'desk' ? 'استلام من مكتب التوصيل' : 'توصيل لباب المنزل';
+    const successWhatsAppUrl = getWhatsAppUrl(
+      `مرحباً ${SITE_CONFIG.brandName}، أريد تأكيد طلبي رقم ${orderSuccess.orderId}`
+    );
+
     // Duplicate path: prominent call notice, original order details, original order id.
     // No "new order" wording, no Meta Purchase (blocked in handleSubmitOrder).
     if (orderSuccess.isDuplicate) {
@@ -418,7 +538,10 @@ export default function AlgerianWatchLandingPage() {
               <CheckCircle2 className="w-10 h-10 text-amber-600" />
             </div>
             <h1 className="text-2xl font-black text-slate-900 mb-2">طلبك موجود عندنا ✅</h1>
-            <p className="text-slate-500 mb-6 text-sm">رقم الطلب الأصلي: <span className="font-bold text-slate-700">{orderSuccess.orderId}</span></p>
+            <div className="bg-slate-100 rounded-xl px-4 py-3 mb-6">
+              <p className="text-xs font-bold text-slate-500 mb-1">رقم الطلب الأصلي</p>
+              <p className="text-xl font-black text-[#222355]" dir="ltr">{orderSuccess.orderId}</p>
+            </div>
 
             <div className="bg-slate-50 rounded-xl p-4 mb-4 text-right border border-slate-100">
               <h3 className="font-black text-slate-800 border-b border-slate-200 pb-2 mb-3">تفاصيل طلبك المسجّل:</h3>
@@ -426,11 +549,17 @@ export default function AlgerianWatchLandingPage() {
               {/* Product Details */}
               <div className="flex gap-4 items-center bg-white p-3 rounded-xl border border-slate-100 mb-4 shadow-sm">
                 <div className="relative w-16 h-16 shrink-0 bg-slate-50 rounded-lg overflow-hidden border border-slate-100">
-                  <Image src={orderSuccess.selectedModels[0]?.image || '/logo.png'} alt="Product" fill sizes="64px" className="object-contain p-1" />
+                  <Image
+                    src={orderSuccess.selectedModels[0]?.image || '/logo.png'}
+                    alt={`${SITE_CONFIG.product.title} — ${orderSuccess.selectedModels[0]?.modelName || ''}`}
+                    fill
+                    sizes="64px"
+                    className="object-contain p-1"
+                  />
                 </div>
                 <div>
                   <p className="font-bold text-sm text-[#222355] mb-1">{orderSuccess.selectedModels[0]?.modelName}</p>
-                  <p className="text-xs font-bold text-slate-500">الكمية: 1 • الدفع عند الاستلام</p>
+                  <p className="text-xs font-bold text-slate-500">الكمية: {orderSuccess.quantity} • {deliveryLabel}</p>
                 </div>
               </div>
 
@@ -448,16 +577,32 @@ export default function AlgerianWatchLandingPage() {
                   <span className="text-slate-500">العنوان:</span>
                   <strong className="text-slate-900">{orderSuccess.wilayaName}، {orderSuccess.communeName}</strong>
                 </p>
+                <p className="flex justify-between border-b border-slate-100 pb-1.5">
+                  <span className="text-slate-500">طريقة التوصيل:</span>
+                  <strong className="text-slate-900">{deliveryLabel}</strong>
+                </p>
                 <p className="flex justify-between pt-1">
                   <span className="font-bold text-slate-800">المبلغ الإجمالي:</span>
-                  <span className="font-black text-[#DC2626] text-lg">{orderSuccess.totalPrice} دج</span>
+                  <span className="font-black text-[#DC2626] text-lg">{formatDzd(orderSuccess.totalPrice)}</span>
                 </p>
               </div>
             </div>
 
-            <div className="bg-green-50 text-green-800 rounded-xl p-4 mb-6 text-sm font-bold border border-green-200 leading-relaxed shadow-sm">
+            <div className="bg-green-50 text-green-800 rounded-xl p-4 mb-4 text-sm font-bold border border-green-200 leading-relaxed shadow-sm">
               سنتصل بك هاتفياً قريباً جداً على رقم هاتفك لتأكيد الطلب وشحنه إليك.
             </div>
+
+            {successWhatsAppUrl && (
+              <a
+                href={successWhatsAppUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full py-3.5 mb-3 bg-green-600 hover:bg-green-700 text-white rounded-xl font-black shadow-md transition-all active:scale-95 flex items-center justify-center gap-2"
+              >
+                <MessageCircle className="w-5 h-5" />
+                متابعة الطلب عبر واتساب
+              </a>
+            )}
 
             <button onClick={() => window.location.reload()} className="w-full py-4 bg-[#222355] hover:bg-[#1a1b40] text-white rounded-xl font-bold shadow-md transition-all active:scale-95">
               العودة للرئيسية
@@ -474,46 +619,71 @@ export default function AlgerianWatchLandingPage() {
             <CheckCircle2 className="w-10 h-10 text-green-600" />
           </div>
           <h1 className="text-2xl font-black text-slate-900 mb-2">تم تأكيد طلبك بنجاح!</h1>
-          <p className="text-slate-500 mb-6 text-sm">رقم الطلب: <span className="font-bold text-slate-700">{orderSuccess.orderId}</span></p>
-          
+          <div className="bg-slate-100 rounded-xl px-4 py-3 mb-6">
+            <p className="text-xs font-bold text-slate-500 mb-1">رقم الطلب</p>
+            <p className="text-xl font-black text-[#222355]" dir="ltr">{orderSuccess.orderId}</p>
+          </div>
+
           <div className="bg-slate-50 rounded-xl p-4 mb-4 text-right border border-slate-100">
             <h3 className="font-black text-slate-800 border-b border-slate-200 pb-2 mb-3">تفاصيل الطلب:</h3>
-            
+
             {/* Product Details */}
             <div className="flex gap-4 items-center bg-white p-3 rounded-xl border border-slate-100 mb-4 shadow-sm">
               <div className="relative w-16 h-16 shrink-0 bg-slate-50 rounded-lg overflow-hidden border border-slate-100">
-                <Image src={orderSuccess.selectedModels[0]?.image || '/logo.png'} alt="Product" fill sizes="64px" className="object-contain p-1" />
+                <Image
+                  src={orderSuccess.selectedModels[0]?.image || '/logo.png'}
+                  alt={`${SITE_CONFIG.product.title} — ${orderSuccess.selectedModels[0]?.modelName || ''}`}
+                  fill
+                  sizes="64px"
+                  className="object-contain p-1"
+                />
               </div>
               <div>
                 <p className="font-bold text-sm text-[#222355] mb-1">{orderSuccess.selectedModels[0]?.modelName}</p>
-                <p className="text-xs font-bold text-slate-500">الكمية: 1 • الدفع عند الاستلام</p>
+                <p className="text-xs font-bold text-slate-500">الكمية: {orderSuccess.quantity} • {deliveryLabel}</p>
               </div>
             </div>
 
             {/* Customer Details */}
             <div className="text-sm text-slate-700 space-y-2.5">
               <p className="flex justify-between border-b border-slate-100 pb-1.5">
-                <span className="text-slate-500">الاسم:</span> 
+                <span className="text-slate-500">الاسم:</span>
                 <strong className="text-slate-900">{orderSuccess.fullName}</strong>
               </p>
               <p className="flex justify-between border-b border-slate-100 pb-1.5">
-                <span className="text-slate-500">الهاتف:</span> 
+                <span className="text-slate-500">الهاتف:</span>
                 <strong className="text-[#222355] font-black" dir="ltr">{orderSuccess.phone}</strong>
               </p>
               <p className="flex justify-between border-b border-slate-100 pb-1.5">
-                <span className="text-slate-500">العنوان:</span> 
+                <span className="text-slate-500">العنوان:</span>
                 <strong className="text-slate-900">{orderSuccess.wilayaName}، {orderSuccess.communeName}</strong>
               </p>
+              <p className="flex justify-between border-b border-slate-100 pb-1.5">
+                <span className="text-slate-500">طريقة التوصيل:</span>
+                <strong className="text-slate-900">{deliveryLabel}</strong>
+              </p>
               <p className="flex justify-between pt-1">
-                <span className="font-bold text-slate-800">المبلغ الإجمالي:</span> 
-                <span className="font-black text-[#DC2626] text-lg">{orderSuccess.totalPrice} دج</span>
+                <span className="font-bold text-slate-800">المبلغ الإجمالي:</span>
+                <span className="font-black text-[#DC2626] text-lg">{formatDzd(orderSuccess.totalPrice)}</span>
               </p>
             </div>
           </div>
 
-          <div className="bg-green-50 text-green-800 rounded-xl p-4 mb-6 text-sm font-bold border border-green-200 leading-relaxed shadow-sm">
+          <div className="bg-green-50 text-green-800 rounded-xl p-4 mb-4 text-sm font-bold border border-green-200 leading-relaxed shadow-sm">
             شكرًا لثقتك بنا! 🎉<br/>سيتصل بك فريقنا قريباً جداً على رقم هاتفك لتأكيد الطلب وشحنه إليك.
           </div>
+
+          {successWhatsAppUrl && (
+            <a
+              href={successWhatsAppUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full py-3.5 mb-3 bg-green-600 hover:bg-green-700 text-white rounded-xl font-black shadow-md transition-all active:scale-95 flex items-center justify-center gap-2"
+            >
+              <MessageCircle className="w-5 h-5" />
+              متابعة الطلب عبر واتساب
+            </a>
+          )}
 
           <button onClick={() => window.location.reload()} className="w-full py-4 bg-[#222355] hover:bg-[#1a1b40] text-white rounded-xl font-bold shadow-md transition-all active:scale-95">
             العودة للرئيسية
@@ -524,7 +694,7 @@ export default function AlgerianWatchLandingPage() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 pb-24 lg:pb-0" dir="rtl">
+    <div className="min-h-screen bg-slate-50 pb-32 lg:pb-0" dir="rtl">
       {/* Notice Bar — admin notices win, default fallback */}
       <aside className="bg-[#DC2626] text-white text-sm font-bold py-2 px-4 text-center sticky top-0 z-50">
         {notices.trim() ? notices.trim() : 'توصيل 58 ولاية و الدفع عند الاستلام'}
@@ -532,55 +702,73 @@ export default function AlgerianWatchLandingPage() {
 
       {/* Header */}
       <header className="bg-white border-b border-slate-200 py-3 px-4 flex justify-center sticky top-[36px] z-40">
-        <Image src="/logo.png" alt="Affaire DZ" width={140} height={40} priority className="h-10" style={{ width: 'auto', height: 'auto' }} />
+        <Image src="/logo.png" alt={SITE_CONFIG.brandName} width={140} height={40} priority className="h-10" style={{ width: 'auto', height: 'auto' }} />
       </header>
 
       {/* Main Container - Narrow width for YouCan style */}
       <main className="max-w-2xl mx-auto bg-white min-h-screen shadow-sm pb-10">
-        
-        {/* Breadcrumb / Category */}
-        <div className="px-4 pt-4 pb-2 text-xs text-slate-500 flex items-center gap-1">
-          <span>الرئيسية</span> <span>/</span> <span className="text-[#222355] font-bold">ساعات رجالية</span>
-        </div>
 
-        {/* Product Title */}
-        <h1 className="px-4 text-xl sm:text-2xl font-black text-slate-900 leading-tight mb-2">
-          الساعة الأكثر طلباً: طقم ساعة رجالية فاخرة + خاتم وبراسلي مجاناً
-        </h1>
-        <p className="px-4 text-base sm:text-lg font-black text-[#222355] leading-tight mb-2">
-          🎁 الهدية الأمثل لأحبائكم
-        </p>
+        {/* Hero — above the fold */}
+        <section className="px-4 pt-5 pb-5 border-b border-slate-100">
+          <p className="text-xs font-bold text-[#DC2626] mb-2">عرض خاص — الدفع عند الاستلام</p>
+          <h1 className="text-2xl sm:text-3xl font-black text-slate-900 leading-snug mb-3">
+            {SITE_CONFIG.product.title}
+          </h1>
 
-        {/* Reviews snippet */}
-        <div className="px-4 flex items-center gap-1 mb-4">
-          <div className="flex text-[#222355]">
-            <Star className="w-4 h-4 fill-current" />
-            <Star className="w-4 h-4 fill-current" />
-            <Star className="w-4 h-4 fill-current" />
-            <Star className="w-4 h-4 fill-current" />
-            <Star className="w-4 h-4 fill-current" />
+          {/* Single prominent price in DZD (small struck original allowed) */}
+          <div className="flex items-end gap-3 mb-4">
+            <div className="text-4xl font-black text-[#DC2626]">{formatDzd(SITE_CONFIG.product.priceDzd)}</div>
+            {SITE_CONFIG.product.originalPriceDzd > SITE_CONFIG.product.priceDzd && (
+              <div className="text-base text-slate-400 line-through font-bold pb-1">
+                {formatDzd(SITE_CONFIG.product.originalPriceDzd)}
+              </div>
+            )}
           </div>
-          <span className="text-xs font-bold text-slate-600">(4.9/5 بناء على 145 تقييم)</span>
-        </div>
 
-        {/* Price Block */}
-        <div className="px-4 flex items-end gap-3 mb-4">
-          <div className="text-3xl font-black text-[#DC2626]">{productPrice} دج</div>
-          <div className="text-base text-slate-400 line-through font-bold pb-1">{originalPrice} دج</div>
-        </div>
+          {/* Trust badges from config */}
+          <ul className="space-y-2 mb-5">
+            {SITE_CONFIG.trustBadges.map((badge, idx) => (
+              <li key={badge} className="flex items-center gap-2.5 text-sm font-bold text-slate-700">
+                <span className="w-6 h-6 rounded-full bg-[#222355]/10 flex items-center justify-center text-[#222355] shrink-0">
+                  {idx === 0 ? <Wallet className="w-3.5 h-3.5" /> : idx === 1 ? <Truck className="w-3.5 h-3.5" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                </span>
+                {badge}
+              </li>
+            ))}
+          </ul>
 
-        {/* Main Product Image */}
-        <div 
-          className="w-full aspect-square bg-slate-50 relative border-y border-slate-100 overflow-hidden touch-pan-y group"
+          <div className="space-y-2.5">
+            <button
+              type="button"
+              onClick={handleHeroCta}
+              className="w-full py-4 bg-[#DC2626] hover:bg-red-700 text-white rounded-xl font-black text-lg shadow-lg shadow-red-500/30 transition-all transform active:scale-95 flex justify-center items-center gap-2"
+            >
+              <ShoppingBag className="w-5 h-5" />
+              اطلب الآن — الدفع عند الاستلام
+            </button>
+            <button
+              type="button"
+              onClick={handleWhatsAppClick}
+              className="w-full py-3.5 bg-green-600 hover:bg-green-700 text-white rounded-xl font-black text-base shadow-md transition-all transform active:scale-95 flex justify-center items-center gap-2"
+            >
+              <MessageCircle className="w-5 h-5" />
+              اطلب عبر واتساب
+            </button>
+          </div>
+        </section>
+
+        {/* Main Product Image + Gallery — after hero */}
+        <div
+          className="w-full aspect-square bg-slate-50 relative border-b border-slate-100 overflow-hidden touch-pan-y group"
           onTouchStart={onTouchStart}
           onTouchMove={onTouchMove}
           onTouchEnd={onTouchEndEvent}
         >
           {/* Navigation Arrows (Visible on Desktop / Easier tapping) */}
-          <button onClick={handleNextImage} type="button" className="absolute left-2 top-1/2 -translate-y-1/2 z-20 bg-white/70 hover:bg-white p-2.5 rounded-full shadow-md text-[#222355] transition-all opacity-100 lg:opacity-0 lg:group-hover:opacity-100">
+          <button onClick={handleNextImage} type="button" aria-label="الصورة التالية" className="absolute left-2 top-1/2 -translate-y-1/2 z-20 bg-white/70 hover:bg-white p-2.5 rounded-full shadow-md text-[#222355] transition-all opacity-100 lg:opacity-0 lg:group-hover:opacity-100">
             <ChevronLeft className="w-6 h-6" />
           </button>
-          <button onClick={handlePrevImage} type="button" className="absolute right-2 top-1/2 -translate-y-1/2 z-20 bg-white/70 hover:bg-white p-2.5 rounded-full shadow-md text-[#222355] transition-all opacity-100 lg:opacity-0 lg:group-hover:opacity-100">
+          <button onClick={handlePrevImage} type="button" aria-label="الصورة السابقة" className="absolute right-2 top-1/2 -translate-y-1/2 z-20 bg-white/70 hover:bg-white p-2.5 rounded-full shadow-md text-[#222355] transition-all opacity-100 lg:opacity-0 lg:group-hover:opacity-100">
             <ChevronRight className="w-6 h-6" />
           </button>
 
@@ -591,7 +779,7 @@ export default function AlgerianWatchLandingPage() {
           <Image
             key={displayModel.id}
             src={displayModel.image}
-            alt={displayModel.name}
+            alt={`${SITE_CONFIG.product.title} — ${displayModel.name}`}
             fill
             sizes="(max-width: 768px) 100vw, 800px"
             priority
@@ -618,59 +806,91 @@ export default function AlgerianWatchLandingPage() {
           ) : availableModels.length === 0 ? (
             <p className="text-center text-sm font-bold text-slate-500 py-6">لا توجد موديلات متاحة حالياً — عد قريباً</p>
           ) : (
-          <div className="flex gap-2 overflow-x-auto pb-2 scrollbar-hide snap-x">
-            {availableModels.map((model) => (
-              <button
-                key={model.id}
-                onClick={() => setSelectedModel(model)}
-                type="button"
-                className={`relative w-16 h-16 shrink-0 rounded-xl overflow-hidden border-2 snap-start bg-slate-50 transition-all ${
-                  selectedModel?.id === model.id ? 'border-[#222355] ring-2 ring-[#222355]/20' : 'border-slate-200 opacity-70'
-                }`}
-              >
-                <Image src={model.image} alt={model.name} fill sizes="64px" loading="lazy" decoding="async" className="object-cover p-1" />
-                <span className="absolute bottom-0 inset-x-0 bg-[#222355]/85 text-white text-[10px] font-bold py-0.5 text-center leading-tight">
-                  {model.name}
-                </span>
-              </button>
-            ))}
-          </div>
+            <div className="flex gap-2 overflow-x-auto pb-2 scrollbar-hide snap-x">
+              {availableModels.map((model) => (
+                <button
+                  key={model.id}
+                  onClick={() => setSelectedModel(model)}
+                  type="button"
+                  className={`relative w-16 h-16 shrink-0 rounded-xl overflow-hidden border-2 snap-start bg-slate-50 transition-all ${
+                    selectedModel?.id === model.id ? 'border-[#222355] ring-2 ring-[#222355]/20' : 'border-slate-200 opacity-70'
+                  }`}
+                >
+                  <Image
+                    src={model.image}
+                    alt={`${SITE_CONFIG.product.title} — ${model.name}`}
+                    fill
+                    sizes="64px"
+                    loading="lazy"
+                    decoding="async"
+                    className="object-cover p-1"
+                  />
+                  <span className="absolute bottom-0 inset-x-0 bg-[#222355]/85 text-white text-[10px] font-bold py-0.5 text-center leading-tight">
+                    {model.name}
+                  </span>
+                </button>
+              ))}
+            </div>
           )}
           <p className="pt-2 text-center text-xs font-bold text-slate-500">
             📸 ملاحظة: كل الصور حقيقية مصورة من طرفنا
           </p>
         </div>
 
-        {/* Quick Highlights */}
-        <div className="px-4 py-6 border-b border-slate-100">
+        {/* What's inside the box */}
+        <section className="px-4 py-6 border-b border-slate-100">
+          <h2 className="text-lg font-black text-slate-900 mb-3">ماذا يوجد داخل العلبة؟</h2>
           <ul className="space-y-3">
             <li className="flex items-center gap-3 text-sm font-bold text-slate-700">
-              <span className="w-8 h-8 rounded-full bg-[#222355]/10 flex items-center justify-center text-[#222355]"><Check className="w-4 h-4" /></span>
-              ساعة كوارتز عالية الجودة
+              <span className="w-8 h-8 rounded-full bg-[#222355]/10 flex items-center justify-center text-[#222355] shrink-0"><Check className="w-4 h-4" /></span>
+              ساعة كوارتز أنيقة
             </li>
             <li className="flex items-center gap-3 text-sm font-bold text-slate-700">
-              <span className="w-8 h-8 rounded-full bg-[#222355]/10 flex items-center justify-center text-[#222355]"><Check className="w-4 h-4" /></span>
-              خاتم ستانلس فاخر متناسق مع الساعة
+              <span className="w-8 h-8 rounded-full bg-[#222355]/10 flex items-center justify-center text-[#222355] shrink-0"><Check className="w-4 h-4" /></span>
+              خاتم ستانلس ستيل
             </li>
             <li className="flex items-center gap-3 text-sm font-bold text-slate-700">
-              <span className="w-8 h-8 rounded-full bg-[#222355]/10 flex items-center justify-center text-[#222355]"><Check className="w-4 h-4" /></span>
-              براسلي كلاسيكي هدية
+              <span className="w-8 h-8 rounded-full bg-[#222355]/10 flex items-center justify-center text-[#222355] shrink-0"><Check className="w-4 h-4" /></span>
+              براسلي كلاسيكي
             </li>
             <li className="flex items-center gap-3 text-sm font-bold text-slate-700">
-              <span className="w-8 h-8 rounded-full bg-[#222355]/10 flex items-center justify-center text-[#222355]"><Gift className="w-4 h-4" /></span>
-              تأتي جميعها في علبة إهداء أنيقة
+              <span className="w-8 h-8 rounded-full bg-[#222355]/10 flex items-center justify-center text-[#222355] shrink-0"><Gift className="w-4 h-4" /></span>
+              علبة هدايا مجانية
             </li>
           </ul>
-        </div>
+        </section>
+
+        {/* Materials & specs — repo-claimed facts only */}
+        <section className="px-4 py-6 border-b border-slate-100">
+          <h2 className="text-lg font-black text-slate-900 mb-3">المواصفات والمواد</h2>
+          <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-sm font-bold text-slate-700">
+            <li className="flex items-center gap-2.5 bg-slate-50 rounded-xl border border-slate-100 p-3">
+              <Package className="w-4 h-4 text-[#222355] shrink-0" />
+              ساعة كوارتز (Quartz)
+            </li>
+            <li className="flex items-center gap-2.5 bg-slate-50 rounded-xl border border-slate-100 p-3">
+              <Check className="w-4 h-4 text-[#222355] shrink-0" />
+              خاتم ستانلس ستيل
+            </li>
+            <li className="flex items-center gap-2.5 bg-slate-50 rounded-xl border border-slate-100 p-3">
+              <Check className="w-4 h-4 text-[#222355] shrink-0" />
+              براسلي كلاسيكي
+            </li>
+            <li className="flex items-center gap-2.5 bg-slate-50 rounded-xl border border-slate-100 p-3">
+              <Gift className="w-4 h-4 text-[#222355] shrink-0" />
+              علبة هدايا مجانية
+            </li>
+          </ul>
+        </section>
 
         {/* Checkout Form Section */}
-        <div ref={formSectionRef} className="px-4 py-8 bg-white" id="checkout">
+        <div ref={formSectionRef} className="px-4 py-8 bg-white scroll-mt-24" id="checkout">
           <div className="mb-6 text-center">
             <h2 className="text-xl font-black text-slate-900 mb-2">للطلب، يرجى ملء هذه الاستمارة</h2>
             <p className="text-sm text-slate-500">الدفع يكون بعد استلام المنتج ومعاينته</p>
           </div>
 
-          <form onSubmit={handleSubmitOrder} className="space-y-4">
+          <form onSubmit={handleSubmitOrder} onFocusCapture={fireInitiateCheckout} className="space-y-4">
 
             {/* Model Selection Dropdown (Always Visible) */}
             <div className="mb-2">
@@ -696,11 +916,49 @@ export default function AlgerianWatchLandingPage() {
               </div>
             </div>
 
+            {/* Quantity selector — extra items 20% off */}
             <div>
-              <label className="block text-sm font-bold text-slate-900 mb-1.5">الاسم الكامل <span className="text-[#DC2626]">*</span></label>
+              <label className="block text-sm font-bold text-slate-900 mb-1.5">الكمية <span className="text-[#DC2626]">*</span></label>
+              <div className="grid grid-cols-3 gap-2">
+                {quantityOptions.map((option) => (
+                  <button
+                    key={option.quantity}
+                    type="button"
+                    aria-pressed={quantity === option.quantity}
+                    onClick={() => setQuantity(option.quantity)}
+                    className={`p-3 rounded-xl border-2 text-center transition-all ${
+                      quantity === option.quantity
+                        ? 'border-[#222355] bg-[#222355]/5'
+                        : 'border-slate-200 bg-slate-50'
+                    }`}
+                  >
+                    <span className="block text-sm font-black text-slate-900">
+                      {option.quantity === 1 ? '1 قطعة' : `${option.quantity} قطع`}
+                    </span>
+                    <span className="block text-xs font-bold text-[#DC2626] mt-0.5">
+                      {formatDzd(option.subtotal)}
+                    </span>
+                    {option.discount > 0 && (
+                      <span className="block text-[10px] font-bold text-slate-400 line-through">
+                        {formatDzd(option.originalTotal)}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+              <p className="mt-1.5 text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-100 rounded-lg px-3 py-2">
+                القطعة الثانية بخصم 20% — نفس رسوم التوصيل
+              </p>
+            </div>
+
+            <div>
+              <label htmlFor="fullName" className="block text-sm font-bold text-slate-900 mb-1.5">الاسم الكامل <span className="text-[#DC2626]">*</span></label>
               <input
+                id="fullName"
+                ref={firstInputRef}
                 type="text"
                 required
+                autoComplete="name"
                 value={fullName}
                 onChange={e => setFullName(e.target.value)}
                 className="w-full px-4 py-3 bg-slate-50 border border-slate-300 rounded-xl font-medium focus:ring-2 focus:ring-[#222355] focus:border-transparent outline-none"
@@ -709,22 +967,27 @@ export default function AlgerianWatchLandingPage() {
             </div>
 
             <div>
-              <label className="block text-sm font-bold text-slate-900 mb-1.5">رقم الهاتف <span className="text-[#DC2626]">*</span></label>
+              <label htmlFor="phone" className="block text-sm font-bold text-slate-900 mb-1.5">رقم الهاتف <span className="text-[#DC2626]">*</span></label>
               <input
+                id="phone"
                 type="tel"
+                inputMode="tel"
+                autoComplete="tel"
                 required
                 dir="ltr"
-                maxLength={10}
+                maxLength={14}
                 value={phone}
-                onChange={e => setPhone(e.target.value.replace(/[^0-9]/g, ''))}
-                className="w-full px-4 py-3 bg-slate-50 border border-slate-300 rounded-xl font-medium focus:ring-2 focus:ring-[#222355] focus:border-transparent outline-none text-right"
+                onChange={e => setPhone(sanitizePhoneInput(e.target.value))}
+                className="w-full px-4 py-3 bg-slate-50 border border-slate-300 rounded-xl font-medium focus:ring-2 focus:ring-[#222355] focus:border-transparent outline-none text-left"
                 placeholder="05 / 06 / 07 XX XX XX XX"
               />
+              <p className="mt-1.5 text-xs text-slate-500">أدخل الرقم محلياً (0…) أو بصيغة +213…</p>
             </div>
 
             <div>
-              <label className="block text-sm font-bold text-slate-900 mb-1.5">الولاية <span className="text-[#DC2626]">*</span></label>
+              <label htmlFor="wilaya" className="block text-sm font-bold text-slate-900 mb-1.5">الولاية <span className="text-[#DC2626]">*</span></label>
               <select
+                id="wilaya"
                 required
                 value={wilayaId}
                 onChange={e => { setWilayaId(Number(e.target.value) || ''); setCommuneName(''); }}
@@ -733,12 +996,16 @@ export default function AlgerianWatchLandingPage() {
                 <option value="">-- اختر الولاية --</option>
                 {wilayas.map(w => <option key={w.wilaya_id} value={w.wilaya_id}>{getWilayaDisplayName(w)}</option>)}
               </select>
+              <p className="mt-1.5 text-xs text-slate-500 leading-relaxed">
+                رسمياً أصبحت الجزائر 69 ولاية؛ قائمة التوصيل تعتمد 58 رمز ولاية أم لدى شركة التوصيل، والولايات الجديدة (59–69) تُخدم تحت رمز ولايتها الأم.
+              </p>
             </div>
 
             {wilayaId && (
               <div className="animate-fade-in">
-                <label className="block text-sm font-bold text-slate-900 mb-1.5">البلدية <span className="text-[#DC2626]">*</span></label>
+                <label htmlFor="commune" className="block text-sm font-bold text-slate-900 mb-1.5">البلدية <span className="text-[#DC2626]">*</span></label>
                 <select
+                  id="commune"
                   required
                   value={communeName}
                   onChange={e => {
@@ -778,7 +1045,7 @@ export default function AlgerianWatchLandingPage() {
                         <span className={`font-bold text-sm ${currentCommune.domicile.available ? 'text-slate-900' : 'text-slate-500'}`}>توصيل لباب المنزل</span>
                       </div>
                       {currentCommune.domicile.available ? (
-                        <span className="font-black text-slate-600 text-sm">{currentCommune.domicile.fee_da} دج</span>
+                        <span className="font-black text-slate-600 text-sm">{formatDzd(domicileFee)}</span>
                       ) : (
                         <span className="font-bold text-red-500 text-xs bg-red-50 px-2 py-1 rounded-md">غير متوفر</span>
                       )}
@@ -792,7 +1059,7 @@ export default function AlgerianWatchLandingPage() {
                         <span className={`font-bold text-sm ${currentCommune.stop_desk.available ? 'text-slate-900' : 'text-slate-500'}`}>استلام من مكتب التوصيل</span>
                       </div>
                       {currentCommune.stop_desk.available ? (
-                        <span className="font-black text-slate-600 text-sm">{currentCommune.stop_desk.fee_da} دج</span>
+                        <span className="font-black text-slate-600 text-sm">{formatDzd(deskFee)}</span>
                       ) : (
                         <span className="font-bold text-red-500 text-xs bg-red-50 px-2 py-1 rounded-md">غير متوفر</span>
                       )}
@@ -800,35 +1067,46 @@ export default function AlgerianWatchLandingPage() {
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-sm font-bold text-slate-900 mb-1.5">العنوان بالتفصيل <span className="text-[#DC2626]">*</span></label>
-                  <input
-                    type="text"
-                    required
-                    value={addressDetails}
-                    onChange={e => setAddressDetails(e.target.value)}
-                    className="w-full px-4 py-3 bg-slate-50 border border-slate-300 rounded-xl font-medium focus:ring-2 focus:ring-[#222355] focus:border-transparent outline-none"
-                    placeholder="اسم الحي أو الشارع"
-                  />
-                </div>
-
-                {/* Total Recap */}
-                <div className="bg-[#222355]/5 rounded-xl p-4 border border-[#222355]/20">
-                  <div className="flex justify-between items-center mb-2 text-sm text-slate-700">
-                    <span>ثمن المنتج:</span>
-                    <span className="font-bold">{productPrice} دج</span>
+                {deliveryType === 'domicile' && (
+                  <div>
+                    <label htmlFor="addressDetails" className="block text-sm font-bold text-slate-900 mb-1.5">العنوان / أقرب معلم (اختياري)</label>
+                    <input
+                      id="addressDetails"
+                      type="text"
+                      value={addressDetails}
+                      onChange={e => setAddressDetails(e.target.value)}
+                      className="w-full px-4 py-3 bg-slate-50 border border-slate-300 rounded-xl font-medium focus:ring-2 focus:ring-[#222355] focus:border-transparent outline-none"
+                      placeholder="اسم الحي أو الشارع أو أقرب معلم"
+                    />
                   </div>
-                  <div className="flex justify-between items-center mb-3 text-sm text-slate-700 border-b border-slate-200 pb-3">
-                    <span>مصاريف التوصيل:</span>
-                    <span className="font-bold">{currentDeliveryFee} دج</span>
-                  </div>
-                  <div className="flex justify-between items-center">
-                    <span className="font-black text-slate-900 text-base">المجموع النهائي:</span>
-                    <span className="font-black text-[#DC2626] text-xl">{totalPrice} دج</span>
-                  </div>
-                </div>
+                )}
               </div>
             )}
+
+            {/* Live order summary — always visible before submit */}
+            <div className="bg-[#222355]/5 rounded-xl p-4 border border-[#222355]/20">
+              <h3 className="font-black text-slate-900 mb-3 text-sm">ملخص الطلب</h3>
+              <div className="space-y-2 text-sm text-slate-700">
+                <div className="flex justify-between gap-3">
+                  <span className="shrink-0">المنتج:</span>
+                  <span className="font-bold text-left">{SITE_CONFIG.product.title} × {quantity}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>سعر المنتجات:</span>
+                  <span className="font-bold">{formatDzd(pricing.subtotal)}</span>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <span className="shrink-0">مصاريف التوصيل:</span>
+                  <span className="font-bold text-left">
+                    {hasLocation ? formatDzd(currentDeliveryFee) : 'يُحدد بعد اختيار الولاية والبلدية'}
+                  </span>
+                </div>
+                <div className="flex justify-between items-center border-t border-slate-200 pt-2 mt-2">
+                  <span className="font-black text-slate-900 text-base">المجموع الإجمالي:</span>
+                  <span className="font-black text-[#DC2626] text-xl">{formatDzd(totalPrice)}</span>
+                </div>
+              </div>
+            </div>
 
             {errorMessage && (
               <div className="p-3 bg-red-50 text-red-600 rounded-xl text-sm font-bold border border-red-200 text-center">
@@ -852,8 +1130,81 @@ export default function AlgerianWatchLandingPage() {
             </button>
           </form>
         </div>
+
+        {/* Delivery & exchange */}
+        <section className="px-4 py-6 border-t border-slate-100 bg-white">
+          <h2 className="text-lg font-black text-slate-900 mb-3">التوصيل والتبديل</h2>
+          <ul className="space-y-2.5 text-sm font-bold text-slate-700">
+            <li className="flex items-start gap-2.5">
+              <Wallet className="w-4 h-4 text-[#222355] shrink-0 mt-0.5" />
+              الدفع عند الاستلام بعد المعاينة
+            </li>
+            <li className="flex items-start gap-2.5">
+              <Truck className="w-4 h-4 text-[#222355] shrink-0 mt-0.5" />
+              توصيل لجميع الولايات خلال 24–48 ساعة (تختلف المدة حسب الولاية)
+            </li>
+            <li className="flex items-start gap-2.5">
+              <RefreshCw className="w-4 h-4 text-[#222355] shrink-0 mt-0.5" />
+              ضمان التبديل في حالة وجود عيب في المنتج أو استلام منتج غير مطابق
+            </li>
+            <li className="flex items-start gap-2.5">
+              <Package className="w-4 h-4 text-[#222355] shrink-0 mt-0.5" />
+              رسوم التوصيل تظهر حسب الولاية والبلدية وطريقة الاستلام
+            </li>
+          </ul>
+        </section>
+
+        {/* FAQ */}
+        <section className="px-4 py-6 border-t border-slate-100 bg-white">
+          <h2 className="text-lg font-black text-slate-900 mb-3">الأسئلة الشائعة</h2>
+          <div className="space-y-2">
+            <details className="group bg-slate-50 border border-slate-200 rounded-xl p-3">
+              <summary className="font-bold text-sm text-slate-900 cursor-pointer">هل أدفع قبل الاستلام؟</summary>
+              <p className="text-sm text-slate-600 mt-2 leading-relaxed">لا، الدفع عند الاستلام بعد معاينة المنتج.</p>
+            </details>
+            <details className="group bg-slate-50 border border-slate-200 rounded-xl p-3">
+              <summary className="font-bold text-sm text-slate-900 cursor-pointer">كم تستغرق مدة التوصيل؟</summary>
+              <p className="text-sm text-slate-600 mt-2 leading-relaxed">من 24 إلى 48 ساعة، وتختلف المدة حسب الولاية.</p>
+            </details>
+            <details className="group bg-slate-50 border border-slate-200 rounded-xl p-3">
+              <summary className="font-bold text-sm text-slate-900 cursor-pointer">هل يمكنني التبديل؟</summary>
+              <p className="text-sm text-slate-600 mt-2 leading-relaxed">نعم، يمكنك التبديل في حال وجود عيب في المنتج أو استلام منتج غير مطابق.</p>
+            </details>
+            <details className="group bg-slate-50 border border-slate-200 rounded-xl p-3">
+              <summary className="font-bold text-sm text-slate-900 cursor-pointer">هل الخاتم والعلبة مجاناً؟</summary>
+              <p className="text-sm text-slate-600 mt-2 leading-relaxed">نعم، الخاتم والبراسلي وعلبة الهدايا مرفقة مجاناً مع الساعة.</p>
+            </details>
+          </div>
+        </section>
       </main>
 
+      {/* Sticky mobile CTA bar — hidden on success/duplicate screens (early returns above) */}
+      <div
+        className="fixed bottom-0 inset-x-0 z-50 lg:hidden bg-white border-t border-slate-200 shadow-[0_-4px_16px_rgba(15,23,42,0.08)] px-4 pt-3"
+        style={{ paddingBottom: 'calc(0.75rem + env(safe-area-inset-bottom))' }}
+      >
+        <div className="max-w-2xl mx-auto flex items-center gap-3">
+          <div className="min-w-0">
+            <p className="text-[10px] font-bold text-slate-500 leading-none mb-1">الدفع عند الاستلام</p>
+            <p className="text-lg font-black text-[#DC2626] leading-none">{formatDzd(SITE_CONFIG.product.priceDzd)}</p>
+          </div>
+          <button
+            type="button"
+            onClick={handleHeroCta}
+            className="flex-1 py-3 bg-[#DC2626] hover:bg-red-700 text-white rounded-xl font-black text-base shadow-md transition-all active:scale-95"
+          >
+            اطلب الآن
+          </button>
+          <button
+            type="button"
+            onClick={handleWhatsAppClick}
+            aria-label="اطلب عبر واتساب"
+            className="w-12 h-12 shrink-0 rounded-xl bg-green-600 hover:bg-green-700 text-white flex items-center justify-center shadow-md transition-all active:scale-95"
+          >
+            <MessageCircle className="w-6 h-6" />
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

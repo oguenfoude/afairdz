@@ -2,6 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { sendOrderNotification, OrderData, getAdminRecipients } from '@/lib/mailer';
 import { syncOrderToGoogleSheet, updateOrderEmailStatus } from '@/lib/googleSheet';
 import { getPhoneHistory, isBlocked, recordOrderPhone, blockPhone, BLOCKED_MESSAGE } from '@/lib/phoneGuard';
+import { isValidAlgerianPhone, normalizeAlgerianPhone } from '@/lib/phone';
+import { sanitizeAttribution } from '@/lib/attribution';
+import { SITE_CONFIG } from '@/lib/config';
+import { computePricing } from '@/lib/pricing';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30; // Max execution duration for external APIs (Google Sheets + SMTP)
@@ -52,9 +56,14 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
 
-    if (!body.fullName || !body.phone || !body.wilayaId) {
+    const fullName = typeof body.fullName === 'string' ? body.fullName.trim() : '';
+    const rawPhone = typeof body.phone === 'string' ? body.phone : '';
+    const wilayaId = Number(body.wilayaId);
+    const communeName = typeof body.communeName === 'string' ? body.communeName.trim() : '';
+
+    if (!fullName || !isValidAlgerianPhone(rawPhone) || !wilayaId || !communeName) {
       return NextResponse.json(
-        { error: 'يرجى إدخال الاسم الكامل، رقم الهاتف، والولاية.' },
+        { error: 'يرجى إدخال الاسم الكامل، رقم هاتف جزائري صحيح، الولاية، والبلدية.' },
         { status: 400 }
       );
     }
@@ -64,7 +73,8 @@ export async function POST(req: NextRequest) {
     // - Any repeat order with the same phone beyond that: PERMANENTLY BLOCKED (403),
     //   persisted in Blob phone-history so it survives restarts/redeploys forever.
     // - Blocked phones can never order again and their leads are silently dropped.
-    const cleanPhone = body.phone.trim().replace(/[\s\-]/g, '');
+    // Always normalize to local 0[567]XXXXXXXX before guard/sheet/email.
+    const cleanPhone = normalizeAlgerianPhone(rawPhone);
     const phoneKey = `phone_${cleanPhone}`;
     const now = Date.now();
 
@@ -119,22 +129,72 @@ export async function POST(req: NextRequest) {
     const orderId = 'ORD-' + Math.floor(100000 + Math.random() * 900000);
     const createdAt = new Date().toLocaleString('fr-FR', { timeZone: 'Africa/Algiers' });
 
+    // Sanity guard: quantity 1–3, safe pricing fallbacks.
+    const quantityInput = Number(body.quantity);
+    const quantity = Number.isFinite(quantityInput) && quantityInput > 0
+      ? Math.min(3, Math.max(1, Math.round(quantityInput)))
+      : 1;
+    const unitPriceInput = Number(body.unitPrice);
+    const unitPrice = Number.isFinite(unitPriceInput) && unitPriceInput > 0
+      ? Math.round(unitPriceInput)
+      : SITE_CONFIG.product.priceDzd;
+    const basePricing = computePricing(quantity, unitPrice, 0);
+    const productPriceInput = Number(body.productPrice);
+    const productPrice = Number.isFinite(productPriceInput) && productPriceInput > 0
+      ? Math.round(productPriceInput)
+      : basePricing.subtotal;
+    const deliveryFeeInput = Number(body.deliveryFee);
+    const deliveryFee = Number.isFinite(deliveryFeeInput) && deliveryFeeInput >= 0
+      ? Math.round(deliveryFeeInput)
+      : 0;
+    const discountInput = Number(body.discount);
+    const discount = Number.isFinite(discountInput) && discountInput >= 0
+      ? Math.round(discountInput)
+      : basePricing.discount;
+    const totalPriceInput = Number(body.totalPrice);
+    const totalPrice = Number.isFinite(totalPriceInput) && totalPriceInput > 0
+      ? Math.round(totalPriceInput)
+      : productPrice + deliveryFee;
+
+    // Sanitized attribution + compact notes (sheet column O only; existing notes preserved).
+    const attribution = sanitizeAttribution(body.attribution);
+    const existingNotes = typeof body.notes === 'string' ? body.notes.trim() : '';
+    const attrParts: string[] = [];
+    for (const key of ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'fbclid', 'landing_url', 'referrer'] as const) {
+      const value = attribution[key];
+      if (value) attrParts.push(`${key}=${value}`);
+    }
+    const noteParts: string[] = [];
+    if (existingNotes) noteParts.push(existingNotes);
+    if (attrParts.length > 0) noteParts.push(`UTM: ${attrParts.join(' | ')}`);
+    noteParts.push(`الكمية: ${quantity} | سعر الوحدة: ${unitPrice} | الخصم: ${discount}`);
+    const notes = noteParts.join(' | ').slice(0, 1500);
+
+    const phone2 = typeof body.phone2 === 'string' && isValidAlgerianPhone(body.phone2)
+      ? normalizeAlgerianPhone(body.phone2)
+      : undefined;
+
     const orderData: OrderData = {
       orderId,
-      fullName: body.fullName.trim(),
-      phone: body.phone.trim(),
-      phone2: body.phone2 ? body.phone2.trim() : undefined,
-      wilayaId: Number(body.wilayaId),
-      wilayaName: body.wilayaName || '',
-      communeName: body.communeName || '',
+      fullName,
+      phone: cleanPhone,
+      phone2,
+      wilayaId,
+      wilayaName: typeof body.wilayaName === 'string' ? body.wilayaName : '',
+      communeName,
       deliveryType: body.deliveryType === 'desk' ? 'desk' : 'domicile',
-      addressDetails: body.addressDetails ? body.addressDetails.trim() : undefined,
+      addressDetails: typeof body.addressDetails === 'string' && body.addressDetails.trim()
+        ? body.addressDetails.trim()
+        : undefined,
       selectedModels: body.selectedModels || [],
-      quantity: Number(body.quantity) || 1,
-      productPrice: Number(body.productPrice) || 1600,
-      deliveryFee: Number(body.deliveryFee) || 0,
-      totalPrice: Number(body.totalPrice) || 1600,
-      notes: body.notes ? body.notes.trim() : undefined,
+      quantity,
+      productPrice,
+      deliveryFee,
+      totalPrice,
+      discount,
+      unitPrice,
+      attribution,
+      notes: notes || undefined,
       createdAt
     };
 

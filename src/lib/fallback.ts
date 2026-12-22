@@ -1,3 +1,5 @@
+import { computePricing, QUANTITY_OPTIONS } from './pricing';
+
 export interface WatchModel {
   id: string;
   name: string;
@@ -32,11 +34,18 @@ export const FALLBACK_MODELS: WatchModel[] = [
   { id: 'm14', name: 'الموديل 14', image: '/images/products/tg-19.webp', available: true, order: 10 },
 ];
 
-export const FALLBACK_PACKAGES: PackageOffer[] = [
-  { quantity: 1, title: '1 ساعة', pricePerUnit: 1600, totalPrice: 1600, originalTotal: 3200, savings: 1600, bonus: '1600 دج' },
-  { quantity: 2, title: '2 ساعات', pricePerUnit: 1500, totalPrice: 3000, originalTotal: 6400, savings: 3400, bonus: '3000 دج (توفير 200 دج)' },
-  { quantity: 3, title: '3 ساعات', pricePerUnit: 1400, totalPrice: 4200, originalTotal: 9600, savings: 5400, bonus: '4200 دج (توفير 600 دج)' },
-];
+export const FALLBACK_PACKAGES: PackageOffer[] = QUANTITY_OPTIONS.map((quantity) => {
+  const pricing = computePricing(quantity);
+  return {
+    quantity,
+    title: quantity === 1 ? 'قطعة واحدة' : `${quantity} قطع`,
+    pricePerUnit: quantity === 1 ? pricing.unitPrice : pricing.discountedExtraUnitPrice,
+    totalPrice: pricing.subtotal,
+    originalTotal: pricing.originalTotal,
+    savings: pricing.discount,
+    bonus: pricing.discount > 0 ? `خصم ${pricing.discount} دج` : '',
+  };
+});
 
 export interface FeeOverride {
   wilayaId: number;

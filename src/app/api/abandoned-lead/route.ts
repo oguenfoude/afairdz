@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { sendAbandonedLeadNotification, AbandonedLeadData } from '@/lib/mailer';
 import { syncLeadToGoogleSheet } from '@/lib/googleSheet';
 import { getPhoneHistory, isBlocked } from '@/lib/phoneGuard';
+import { isValidAlgerianPhone, normalizeAlgerianPhone } from '@/lib/phone';
+import { SITE_CONFIG } from '@/lib/config';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
@@ -13,24 +15,24 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
 
-    const cleanPhone = (body.phone || '').trim().replace(/[\s\-]/g, '');
-    const fullName = (body.fullName || '').trim();
+    const rawPhone = typeof body.phone === 'string' ? body.phone : '';
+    const cleanPhone = normalizeAlgerianPhone(rawPhone);
+    const fullName = typeof body.fullName === 'string' ? body.fullName.trim() : '';
 
-    const wilayaName = (body.wilayaName || '').trim();
-    const communeName = (body.communeName || '').trim();
-    const addressDetails = (body.addressDetails || '').trim();
+    const wilayaName = typeof body.wilayaName === 'string' ? body.wilayaName.trim() : '';
+    const communeName = typeof body.communeName === 'string' ? body.communeName.trim() : '';
+    const addressDetails = typeof body.addressDetails === 'string' ? body.addressDetails.trim() : '';
 
-    // Strictest validation: customer MUST have filled out ALL form fields!
-    // If ANY required field is missing or empty, do NOT record as abandoned lead.
+    // Required fields: name, valid Algerian phone (0… or +213…), wilaya, commune.
+    // Address is optional (domicile only).
     if (
       fullName.length < 2 ||
-      !/^(0)(5|6|7)[0-9]{8}$/.test(cleanPhone) ||
+      !isValidAlgerianPhone(rawPhone) ||
       !wilayaName ||
-      !communeName ||
-      addressDetails.length < 2
+      !communeName
     ) {
       return NextResponse.json(
-        { error: 'بيانات غير مكتملة. لا يتم تسجيل السلة المتروكة إلا بعد إكمال كامل حقول الاستمارة.' },
+        { error: 'بيانات غير مكتملة. لا يتم تسجيل السلة المتروكة إلا بعد إكمال الحقول المطلوبة.' },
         { status: 400 }
       );
     }
@@ -67,9 +69,9 @@ export async function POST(req: NextRequest) {
       wilayaName,
       communeName,
       deliveryType: body.deliveryType === 'desk' ? 'desk' : 'domicile',
-      addressDetails,
+      addressDetails: addressDetails || undefined,
       selectedModels: body.selectedModels || [],
-      estimatedTotal: Number(body.estimatedTotal) || 2250,
+      estimatedTotal: Number(body.estimatedTotal) || SITE_CONFIG.product.priceDzd,
       abandonedAt,
       stage: body.stage || 'page_leave'
     };

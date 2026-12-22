@@ -1,6 +1,7 @@
 import nodemailer, { Transporter } from 'nodemailer';
 import path from 'path';
 import fs from 'fs';
+import type { AttributionData } from './attribution';
 
 interface OrderItem {
   modelId: string | number;
@@ -23,6 +24,9 @@ export interface OrderData {
   productPrice: number;
   deliveryFee: number;
   totalPrice: number;
+  discount?: number;
+  unitPrice?: number;
+  attribution?: AttributionData;
   notes?: string;
   createdAt: string;
 }
@@ -190,7 +194,7 @@ export async function sendOrderNotification(order: OrderData) {
         </td>
         <td style="padding: 12px; text-align: right; vertical-align: middle;">
           <div style="font-size: 16px; font-weight: 800; color: #1e1b4b; margin-bottom: 4px;">${m.modelName}</div>
-          <div style="font-size: 13px; color: #64748b;">طقم ساعة رجالية فاخرة + خاتم وبراسلي مجاناً داخل علبة إهداء</div>
+          <div style="font-size: 13px; color: #64748b;">ساعة أنيقة + خاتم + براسلي + علبة هدايا مجانية</div>
         </td>
       </tr>
     `;
@@ -354,7 +358,7 @@ export async function sendAbandonedLeadNotification(lead: AbandonedLeadData) {
         </td>
         <td style="padding: 12px; text-align: right; vertical-align: middle;">
           <div style="font-size: 16px; font-weight: 800; color: #1e1b4b; margin-bottom: 4px;">${m.modelName}</div>
-          <div style="font-size: 13px; color: #64748b;">طقم ساعة رجالية فاخرة + خاتم وبراسلي مجاناً</div>
+          <div style="font-size: 13px; color: #64748b;">ساعة أنيقة + خاتم + براسلي + علبة هدايا مجانية</div>
         </td>
       </tr>
     `;

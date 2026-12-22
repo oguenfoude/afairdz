@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Cairo } from "next/font/google";
 import "./globals.css";
 import FacebookPixel from "@/components/FacebookPixel";
+import { SITE_CONFIG, formatDzd } from "@/lib/config";
 
 const cairo = Cairo({
   subsets: ["arabic", "latin"],
@@ -17,17 +18,36 @@ export const viewport: Viewport = {
   themeColor: "#222355",
 };
 
-const SITE_URL = "https://afairdz.vercel.app";
-const SITE_TITLE = "طقم ساعة رجالية فاخرة + خاتم وبراسلي مجاناً — 1600 دج | Affaire DZ";
-const SITE_DESCRIPTION =
-  "عرض حصري من Affaire DZ: طقم ساعة رجالية فاخرة + خاتم ستانلس + براسلي أنيق داخل علبة إهداء بـ 1600 دج فقط. توصيل لـ 58 ولاية والدفع بعد المعاينة عند الاستلام.";
+const SITE_URL = SITE_CONFIG.siteUrl;
+const SITE_TITLE = `${SITE_CONFIG.product.title} — ${formatDzd(SITE_CONFIG.product.priceDzd)} | ${SITE_CONFIG.brandName}`;
+const SITE_DESCRIPTION = `عرض من ${SITE_CONFIG.brandName}: ${SITE_CONFIG.product.title} بـ ${formatDzd(SITE_CONFIG.product.priceDzd)} فقط. الدفع عند الاستلام بعد المعاينة، توصيل لجميع الولايات خلال 24–48 ساعة، وضمان التبديل.`;
+const OG_IMAGE_ALT = `ساعة أنيقة مع خاتم وبراسلي وعلبة هدايا مجانية — ${SITE_CONFIG.brandName}`;
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: SITE_TITLE,
   description: SITE_DESCRIPTION,
-  applicationName: "Affaire DZ",
-  keywords: "Affaire DZ, ساعات رجالية الجزائر, طقم ساعة وخاتم وبراسلي, ساعة 1600 دج, توصيل 58 ولاية, الدفع عند الاستلام",
+  applicationName: SITE_CONFIG.brandName,
+  keywords: [
+    "Affaire DZ",
+    "ساعة رجالية",
+    "ساعة يد رجالية",
+    "طقم ساعة وخاتم",
+    "ساعة وبراسلي",
+    "علبة هدايا",
+    "هدية للرجال",
+    "هدية رجالية",
+    "ساعة كوارتز",
+    "خاتم ستانلس ستيل",
+    "ساعة رجالية 1600 دج",
+    "الدفع عند الاستلام",
+    "توصيل لجميع الولايات",
+    "توصيل 58 ولاية",
+    "montres homme Algérie",
+    "montre homme 1600 DA",
+    "coffret cadeau montre",
+    "paiement à la livraison Algérie",
+  ],
   alternates: {
     canonical: "/",
   },
@@ -44,14 +64,14 @@ export const metadata: Metadata = {
     url: `${SITE_URL}/`,
     title: SITE_TITLE,
     description: SITE_DESCRIPTION,
-    siteName: "Affaire DZ",
+    siteName: SITE_CONFIG.brandName,
     images: [
       {
         url: "/og-image.png",
         width: 1200,
         height: 630,
         type: "image/png",
-        alt: "طقم ساعة رجالية فاخرة مع خاتم وبراسلي في علبة إهداء — Affaire DZ",
+        alt: OG_IMAGE_ALT,
       },
     ],
     locale: "ar_DZ",
