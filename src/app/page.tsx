@@ -271,7 +271,7 @@ export default function AlgerianWatchLandingPage() {
   };
 
   const handleWhatsAppClick = () => {
-    fireInitiateCheckout();
+    // Meta events are fired ONLY from the website order flow (no WhatsApp tracking).
     const url = getWhatsAppUrl(getWhatsAppOrderMessage());
     if (url) {
       window.open(url, '_blank', 'noopener,noreferrer');
