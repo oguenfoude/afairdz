@@ -33,8 +33,12 @@ Pixel dataset: `613015005205444` (AFairdz / Affaire DZ). One dataset = one store
    reports look ~2x, check **Events Manager -> dataset -> Event Overview / Event Deduplication**
    and either keep it (dedup working) or disconnect it under **Settings -> Conversions API with
    Meta -> Disconnect**. Never enable it alongside a custom CAPI integration.
-5. **Currency is DZD** (`NEXT_PUBLIC_FACEBOOK_PIXEL_CURRENCY`), value is the server's
-   `totalPrice` in DZD. Never report DZD amounts as USD. The browser never sends money
-   fields: `POST /api/order` computes unitPrice/subtotal/deliveryFee/discount/totalPrice
-   itself from `SITE_CONFIG` + `wilayasData.json` + fee overrides (`src/lib/orderPricing.ts`),
-   so the sheet row, the API response and the Pixel Purchase value are always the same number.
+5. **Store money is DZD; Meta events are USD.** Prices, the Google Sheet and the success
+   screen stay in DZD. Meta Pixel values (`ViewContent`, `InitiateCheckout`, `Purchase`) are
+   converted to USD at `SITE_CONFIG.product.dzdPerUsd` (default 280, override with
+   `NEXT_PUBLIC_DZD_PER_USD`) and reported with `currency: 'USD'`, because the Ads account is
+   billed in USD. `POST /api/order` returns the DZD `totalPrice` plus the converted
+   `pixelValue` + `pixelCurrency: 'USD'`. The browser never sends money fields: the server
+   computes unitPrice/subtotal/deliveryFee/discount/totalPrice itself from `SITE_CONFIG` +
+   `wilayasData.json` + fee overrides (`src/lib/orderPricing.ts`), so the sheet row, the API
+   response and the Pixel Purchase value always describe the same order amount.

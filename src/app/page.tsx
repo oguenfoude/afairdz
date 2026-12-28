@@ -24,7 +24,7 @@ import {
 } from '@/data/wilayas';
 import { trackFBPixel } from '@/components/FacebookPixel';
 import { FALLBACK_MODELS, FALLBACK_SETTINGS, type FeeOverride } from '@/lib/fallback';
-import { SITE_CONFIG, formatDzd, getWhatsAppUrl, getWhatsAppOrderMessage } from '@/lib/config';
+import { SITE_CONFIG, formatDzd, dzdToMetaValue, getWhatsAppUrl, getWhatsAppOrderMessage } from '@/lib/config';
 import { computePricing, getQuantityPricing } from '@/lib/pricing';
 import { sanitizePhoneInput, isValidAlgerianPhone, normalizeAlgerianPhone } from '@/lib/phone';
 import { captureAttribution, getEventId } from '@/lib/attribution';
@@ -207,8 +207,8 @@ export default function AlgerianWatchLandingPage() {
     trackFBPixel(
       'ViewContent',
       {
-        value: SITE_CONFIG.product.priceDzd,
-        currency: SITE_CONFIG.product.currency,
+        value: dzdToMetaValue(SITE_CONFIG.product.priceDzd),
+        currency: SITE_CONFIG.product.metaCurrency,
         content_name: SITE_CONFIG.product.title,
         content_type: 'product',
         content_ids: [String(FALLBACK_MODELS[0]?.id ?? 'watch')],
@@ -249,8 +249,8 @@ export default function AlgerianWatchLandingPage() {
     trackFBPixel(
       'InitiateCheckout',
       {
-        value: pricing.subtotal,
-        currency: SITE_CONFIG.product.currency,
+        value: dzdToMetaValue(pricing.subtotal),
+        currency: SITE_CONFIG.product.metaCurrency,
         num_items: quantity,
         content_name: SITE_CONFIG.product.title,
         content_type: 'product',
@@ -452,13 +452,19 @@ export default function AlgerianWatchLandingPage() {
       if (data.success === true && data.trackPurchase === true && !isDuplicateOrder && data.orderId) {
         const orderId = String(data.orderId);
         if (!isPurchasePixelAlreadyFired(orderId)) {
+          // Meta reports USD (Ads currency). The server sends pixelValue (server total
+          // converted from DZD); fall back to converting the server DZD total locally.
           const serverTotal = Number(data.totalPrice);
-          const purchaseValue = Number.isFinite(serverTotal) && serverTotal > 0
-            ? Math.round(serverTotal)
+          const totalDzd = Number.isFinite(serverTotal) && serverTotal > 0
+            ? serverTotal
             : pricing.totalPrice;
-          const purchaseCurrency = typeof data.currency === 'string' && /^[A-Z]{3}$/.test(data.currency)
-            ? data.currency
-            : SITE_CONFIG.product.currency;
+          const serverMetaValue = Number(data.pixelValue);
+          const purchaseValue = Number.isFinite(serverMetaValue) && serverMetaValue > 0
+            ? serverMetaValue
+            : dzdToMetaValue(totalDzd);
+          const purchaseCurrency = typeof data.pixelCurrency === 'string' && /^[A-Z]{3}$/.test(data.pixelCurrency)
+            ? data.pixelCurrency
+            : SITE_CONFIG.product.metaCurrency;
           trackFBPixel(
             'Purchase',
             {

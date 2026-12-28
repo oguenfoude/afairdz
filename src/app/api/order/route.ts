@@ -4,7 +4,7 @@ import { syncOrderToGoogleSheet, updateOrderEmailStatus, findExistingOrderByPhon
 import { getPhoneHistory, isBlocked, recordOrderPhone, blockPhone, BLOCKED_MESSAGE } from '@/lib/phoneGuard';
 import { isValidAlgerianPhone, normalizeAlgerianPhone } from '@/lib/phone';
 import { sanitizeAttribution } from '@/lib/attribution';
-import { SITE_CONFIG } from '@/lib/config';
+import { SITE_CONFIG, dzdToMetaValue } from '@/lib/config';
 import { computeServerOrderPricing } from '@/lib/orderPricing';
 
 export const dynamic = 'force-dynamic';
@@ -261,14 +261,16 @@ export async function POST(req: NextRequest) {
     await recordOrderPhone(cleanPhone, orderId);
 
     // The client fires Meta Pixel Purchase only when trackPurchase === true.
-    // totalPrice/currency are the server-computed values (same ones stored in the sheet),
-    // so the reported value always matches the real order.
+    // totalPrice is the DZD amount stored in the sheet; pixelValue is the same
+    // amount converted to USD (Meta reporting currency) so the reported value
+    // always matches the real order.
     return NextResponse.json({
       success: true,
       trackPurchase: true,
       orderId,
       totalPrice,
-      currency: SITE_CONFIG.product.currency,
+      pixelValue: dzdToMetaValue(totalPrice),
+      pixelCurrency: SITE_CONFIG.product.metaCurrency,
       emailSent,
       message: 'تم تأكيد طلبك بنجاح! سنتصل بك هاتفياً في أقرب وقت لتأكيد الشحن.'
     });
