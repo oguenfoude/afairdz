@@ -5,7 +5,7 @@ import { getPhoneHistory, isBlocked, recordOrderPhone, blockPhone, BLOCKED_MESSA
 import { isValidAlgerianPhone, normalizeAlgerianPhone } from '@/lib/phone';
 import { sanitizeAttribution } from '@/lib/attribution';
 import { SITE_CONFIG } from '@/lib/config';
-import { computePricing } from '@/lib/pricing';
+import { computeServerOrderPricing } from '@/lib/orderPricing';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30; // Max execution duration for external APIs (Google Sheets + SMTP)
@@ -147,32 +147,27 @@ export async function POST(req: NextRequest) {
     const orderId = 'ORD-' + Math.floor(100000 + Math.random() * 900000);
     const createdAt = new Date().toLocaleString('fr-FR', { timeZone: 'Africa/Algiers' });
 
-    // Sanity guard: quantity 1–3, safe pricing fallbacks.
+    // Sanity guard: quantity 1–3. All money values are computed HERE from
+    // SITE_CONFIG + the same wilaya/commune fee data the storefront shows;
+    // amounts sent by the browser (unitPrice/productPrice/deliveryFee/discount/
+    // totalPrice) are ignored so the sheet row, the response and the Meta
+    // Purchase value can never disagree.
     const quantityInput = Number(body.quantity);
     const quantity = Number.isFinite(quantityInput) && quantityInput > 0
       ? Math.min(3, Math.max(1, Math.round(quantityInput)))
       : 1;
-    const unitPriceInput = Number(body.unitPrice);
-    const unitPrice = Number.isFinite(unitPriceInput) && unitPriceInput > 0
-      ? Math.round(unitPriceInput)
-      : SITE_CONFIG.product.priceDzd;
-    const basePricing = computePricing(quantity, unitPrice, 0);
-    const productPriceInput = Number(body.productPrice);
-    const productPrice = Number.isFinite(productPriceInput) && productPriceInput > 0
-      ? Math.round(productPriceInput)
-      : basePricing.subtotal;
-    const deliveryFeeInput = Number(body.deliveryFee);
-    const deliveryFee = Number.isFinite(deliveryFeeInput) && deliveryFeeInput >= 0
-      ? Math.round(deliveryFeeInput)
-      : 0;
-    const discountInput = Number(body.discount);
-    const discount = Number.isFinite(discountInput) && discountInput >= 0
-      ? Math.round(discountInput)
-      : basePricing.discount;
-    const totalPriceInput = Number(body.totalPrice);
-    const totalPrice = Number.isFinite(totalPriceInput) && totalPriceInput > 0
-      ? Math.round(totalPriceInput)
-      : productPrice + deliveryFee;
+    const deliveryType: 'desk' | 'domicile' = body.deliveryType === 'desk' ? 'desk' : 'domicile';
+    const pricing = await computeServerOrderPricing({
+      wilayaId,
+      communeName,
+      deliveryType,
+      quantity,
+    });
+    const unitPrice = pricing.unitPrice;
+    const productPrice = pricing.subtotal;
+    const deliveryFee = pricing.deliveryFee;
+    const discount = pricing.discount;
+    const totalPrice = pricing.totalPrice;
 
     // Sanitized attribution + compact notes (sheet column O only; existing notes preserved).
     const attribution = sanitizeAttribution(body.attribution);
@@ -200,7 +195,7 @@ export async function POST(req: NextRequest) {
       wilayaId,
       wilayaName: typeof body.wilayaName === 'string' ? body.wilayaName : '',
       communeName,
-      deliveryType: body.deliveryType === 'desk' ? 'desk' : 'domicile',
+      deliveryType,
       addressDetails: typeof body.addressDetails === 'string' && body.addressDetails.trim()
         ? body.addressDetails.trim()
         : undefined,

@@ -412,12 +412,9 @@ export default function AlgerianWatchLandingPage() {
       communeName,
       deliveryType,
       addressDetails: deliveryType === 'domicile' ? addressDetails.trim() : '',
+      // Money values are computed server-side (see POST /api/order); the browser
+      // only sends what was selected, so the recorded order/Purchase value cannot drift.
       quantity: pricing.quantity,
-      productPrice: pricing.subtotal,
-      deliveryFee: currentDeliveryFee,
-      totalPrice: pricing.subtotal + currentDeliveryFee,
-      discount: pricing.discount,
-      unitPrice: pricing.unitPrice,
       selectedModels: [{
         modelId: model.id,
         modelName: model.name,
@@ -458,7 +455,7 @@ export default function AlgerianWatchLandingPage() {
           const serverTotal = Number(data.totalPrice);
           const purchaseValue = Number.isFinite(serverTotal) && serverTotal > 0
             ? Math.round(serverTotal)
-            : orderPayload.totalPrice;
+            : pricing.totalPrice;
           const purchaseCurrency = typeof data.currency === 'string' && /^[A-Z]{3}$/.test(data.currency)
             ? data.currency
             : SITE_CONFIG.product.currency;
@@ -496,10 +493,10 @@ export default function AlgerianWatchLandingPage() {
           deliveryType: typeof orig.deliveryType === 'string' && orig.deliveryType ? orig.deliveryType : orderPayload.deliveryType,
           addressDetails: typeof orig.addressDetails === 'string' ? orig.addressDetails : orderPayload.addressDetails,
           quantity: typeof orig.quantity === 'number' && orig.quantity > 0 ? orig.quantity : orderPayload.quantity,
-          productPrice: typeof orig.productPrice === 'number' ? orig.productPrice : orderPayload.productPrice,
-          deliveryFee: typeof orig.deliveryFee === 'number' ? orig.deliveryFee : orderPayload.deliveryFee,
-          discount: typeof orig.discount === 'number' ? orig.discount : orderPayload.discount,
-          totalPrice: typeof orig.totalPrice === 'number' ? orig.totalPrice : orderPayload.totalPrice,
+          productPrice: typeof orig.productPrice === 'number' ? orig.productPrice : pricing.subtotal,
+          deliveryFee: typeof orig.deliveryFee === 'number' ? orig.deliveryFee : pricing.deliveryFee,
+          discount: typeof orig.discount === 'number' ? orig.discount : pricing.discount,
+          totalPrice: typeof orig.totalPrice === 'number' ? orig.totalPrice : pricing.totalPrice,
           selectedModels: Array.isArray(orig.selectedModels) && orig.selectedModels.length > 0
             ? orig.selectedModels
             : orderPayload.selectedModels,
@@ -515,10 +512,10 @@ export default function AlgerianWatchLandingPage() {
           deliveryType: orderPayload.deliveryType,
           addressDetails: orderPayload.addressDetails,
           quantity: orderPayload.quantity,
-          productPrice: orderPayload.productPrice,
-          deliveryFee: orderPayload.deliveryFee,
-          discount: orderPayload.discount,
-          totalPrice: orderPayload.totalPrice,
+          productPrice: pricing.subtotal,
+          deliveryFee: pricing.deliveryFee,
+          discount: pricing.discount,
+          totalPrice: typeof data.totalPrice === 'number' && data.totalPrice > 0 ? data.totalPrice : pricing.totalPrice,
           selectedModels: orderPayload.selectedModels,
           isDuplicate: false
         });
