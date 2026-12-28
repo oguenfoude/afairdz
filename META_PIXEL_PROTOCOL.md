@@ -14,10 +14,11 @@ Pixel dataset: `613015005205444` (AFairdz / Affaire DZ). One dataset = one store
    listed in `NEXT_PUBLIC_PIXEL_ALLOWED_HOSTS`. Localhost/preview/foreign hosts get no pixel
    script at all (`src/components/FacebookPixel.tsx`).
 2. **Purchase is fired by the browser only, exactly once per order.**
-   `POST /api/order` returns `trackPurchase: true` + `orderId` + server-computed `totalPrice` +
-   `currency` ONLY for a newly created order. Duplicate responses (double-click cache, phone
-   guard, sheet duplicate) return `trackPurchase: false` and the original `orderId`.
-   `src/app/page.tsx` fires `fbq('track','Purchase', { value, currency, ..., order_id }, { eventID: orderId })`
+   `POST /api/order` returns `trackPurchase: true` + `orderId` + server-computed `totalPrice`
+   (DZD, for the success screen only) ONLY for a newly created order. Duplicate responses
+   (double-click cache, phone guard, sheet duplicate) return `trackPurchase: false` and the
+   original `orderId`.
+   `src/app/page.tsx` fires `fbq('track','Purchase', { content_type, content_name, content_ids, num_items, order_id }, { eventID: orderId })`
    only when `success === true && trackPurchase === true && !isDuplicate`, and additionally
    guards per `orderId` with an in-memory Set + localStorage/sessionStorage
    (`pixel_purchase_<orderId>`).
@@ -33,12 +34,11 @@ Pixel dataset: `613015005205444` (AFairdz / Affaire DZ). One dataset = one store
    reports look ~2x, check **Events Manager -> dataset -> Event Overview / Event Deduplication**
    and either keep it (dedup working) or disconnect it under **Settings -> Conversions API with
    Meta -> Disconnect**. Never enable it alongside a custom CAPI integration.
-5. **Store money is DZD; Meta events are USD.** Prices, the Google Sheet and the success
-   screen stay in DZD. Meta Pixel values (`ViewContent`, `InitiateCheckout`, `Purchase`) are
-   converted to USD at `SITE_CONFIG.product.dzdPerUsd` (default 280, override with
-   `NEXT_PUBLIC_DZD_PER_USD`) and reported with `currency: 'USD'`, because the Ads account is
-   billed in USD. `POST /api/order` returns the DZD `totalPrice` plus the converted
-   `pixelValue` + `pixelCurrency: 'USD'`. The browser never sends money fields: the server
-   computes unitPrice/subtotal/deliveryFee/discount/totalPrice itself from `SITE_CONFIG` +
-   `wilayasData.json` + fee overrides (`src/lib/orderPricing.ts`), so the sheet row, the API
-   response and the Pixel Purchase value always describe the same order amount.
+5. **No monetary values are ever sent to Meta.** Store prices, the order API (`totalPrice`),
+   the Google Sheet and the success screen stay in DZD, and the server computes
+   unitPrice/subtotal/deliveryFee/discount/totalPrice itself from `SITE_CONFIG` +
+   `wilayasData.json` + fee overrides (`src/lib/orderPricing.ts`). Meta Pixel events
+   (`ViewContent`, `InitiateCheckout`, `Purchase`) carry NO `value` and NO `currency` - only
+   event name + content identifiers (`content_name`, `content_type`, `content_ids`,
+   `num_items`) and, for Purchase, `order_id` with `eventID = orderId`. This keeps the Ads
+   optimizer on conversion events without price data inflating costs.

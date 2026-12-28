@@ -24,7 +24,7 @@ import {
 } from '@/data/wilayas';
 import { trackFBPixel } from '@/components/FacebookPixel';
 import { FALLBACK_MODELS, FALLBACK_SETTINGS, type FeeOverride } from '@/lib/fallback';
-import { SITE_CONFIG, formatDzd, dzdToMetaValue, getWhatsAppUrl, getWhatsAppOrderMessage } from '@/lib/config';
+import { SITE_CONFIG, formatDzd, getWhatsAppUrl, getWhatsAppOrderMessage } from '@/lib/config';
 import { computePricing, getQuantityPricing } from '@/lib/pricing';
 import { sanitizePhoneInput, isValidAlgerianPhone, normalizeAlgerianPhone } from '@/lib/phone';
 import { captureAttribution, getEventId } from '@/lib/attribution';
@@ -207,8 +207,6 @@ export default function AlgerianWatchLandingPage() {
     trackFBPixel(
       'ViewContent',
       {
-        value: dzdToMetaValue(SITE_CONFIG.product.priceDzd),
-        currency: SITE_CONFIG.product.metaCurrency,
         content_name: SITE_CONFIG.product.title,
         content_type: 'product',
         content_ids: [String(FALLBACK_MODELS[0]?.id ?? 'watch')],
@@ -249,8 +247,6 @@ export default function AlgerianWatchLandingPage() {
     trackFBPixel(
       'InitiateCheckout',
       {
-        value: dzdToMetaValue(pricing.subtotal),
-        currency: SITE_CONFIG.product.metaCurrency,
         num_items: quantity,
         content_name: SITE_CONFIG.product.title,
         content_type: 'product',
@@ -444,32 +440,18 @@ export default function AlgerianWatchLandingPage() {
 
       // META-SAFETY: Fire Meta Pixel Purchase EXACTLY ONCE for real, non-duplicate orders.
       // The server is the single source of truth: it returns trackPurchase=true ONLY
-      // for a newly created order (never for duplicates) together with the
-      // server-computed totalPrice/currency. Duplicate path MUST NEVER fire a pixel event.
-      // This is the ONLY trackFBPixel('Purchase') call in the app and it is
-      // blocked here + by per-orderId once-guards in isPurchasePixelAlreadyFired().
+      // for a newly created order (never for duplicates). Duplicate path MUST NEVER fire
+      // a pixel event. No monetary value or currency is sent to Meta - only content
+      // identifiers + order_id/eventID. This is the ONLY trackFBPixel('Purchase') call in
+      // the app and it is blocked here + by per-orderId once-guards in
+      // isPurchasePixelAlreadyFired().
       const isDuplicateOrder = data.isDuplicate === true;
       if (data.success === true && data.trackPurchase === true && !isDuplicateOrder && data.orderId) {
         const orderId = String(data.orderId);
         if (!isPurchasePixelAlreadyFired(orderId)) {
-          // Meta reports USD (Ads currency). The server sends pixelValue (server total
-          // converted from DZD); fall back to converting the server DZD total locally.
-          const serverTotal = Number(data.totalPrice);
-          const totalDzd = Number.isFinite(serverTotal) && serverTotal > 0
-            ? serverTotal
-            : pricing.totalPrice;
-          const serverMetaValue = Number(data.pixelValue);
-          const purchaseValue = Number.isFinite(serverMetaValue) && serverMetaValue > 0
-            ? serverMetaValue
-            : dzdToMetaValue(totalDzd);
-          const purchaseCurrency = typeof data.pixelCurrency === 'string' && /^[A-Z]{3}$/.test(data.pixelCurrency)
-            ? data.pixelCurrency
-            : SITE_CONFIG.product.metaCurrency;
           trackFBPixel(
             'Purchase',
             {
-              value: purchaseValue,
-              currency: purchaseCurrency,
               content_type: 'product',
               content_name: SITE_CONFIG.product.title,
               content_ids: orderPayload.selectedModels.map(m => String(m.modelId)),

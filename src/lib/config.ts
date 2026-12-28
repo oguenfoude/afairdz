@@ -17,10 +17,6 @@ function normalizeHost(raw: string | undefined): string {
     .replace(/\.$/, '');
 }
 
-// Store prices are in DZD; Meta events/Ads are reported in USD.
-// DZD per 1 USD (default 280), overridable via NEXT_PUBLIC_DZD_PER_USD.
-const dzdPerUsdRaw = Number((process.env.NEXT_PUBLIC_DZD_PER_USD || '').trim());
-const dzdPerUsd = Number.isFinite(dzdPerUsdRaw) && dzdPerUsdRaw > 0 ? dzdPerUsdRaw : 280;
 
 const siteHost = normalizeHost(process.env.NEXT_PUBLIC_SITE_URL || 'https://afairdz.vercel.app');
 const siteHostIsVercel = /^[a-z0-9-]+\.vercel\.app$/.test(siteHost);
@@ -94,8 +90,6 @@ export const SITE_CONFIG = {
     priceDzd: parsePositiveInt(process.env.NEXT_PUBLIC_PRODUCT_PRICE, 1600),
     originalPriceDzd: parsePositiveInt(process.env.NEXT_PUBLIC_PRODUCT_ORIGINAL_PRICE, 3200),
     currency: 'DZD',
-    metaCurrency: 'USD',
-    dzdPerUsd,
   },
   trustBadges: [
     'الدفع عند الاستلام بعد المعاينة',
@@ -109,15 +103,6 @@ export const SITE_CONFIG = {
 export function formatDzd(amount: number): string {
   const safe = Number.isFinite(amount) ? Math.round(amount) : 0;
   return `${safe.toLocaleString('en-US')} دج`;
-}
-
-/**
- * Convert a DZD order amount to the USD value reported to Meta.
- * Rounded to 2 decimals; the storefront and the Google Sheet stay in DZD.
- */
-export function dzdToMetaValue(amountDzd: number): number {
-  const safe = Number.isFinite(amountDzd) && amountDzd > 0 ? amountDzd : 0;
-  return Math.round((safe / SITE_CONFIG.product.dzdPerUsd) * 100) / 100;
 }
 
 export function getWhatsAppUrl(message: string): string | null {
