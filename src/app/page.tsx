@@ -69,18 +69,24 @@ const setHasOrderedCookie = () => {
   }
 };
 
+// In-page guard for the current JS context. storage guards cover reloads / new tabs.
+const firedPurchaseOrderIds = new Set<string>();
+
 const isPurchasePixelAlreadyFired = (orderId: string): boolean => {
   if (typeof window === 'undefined') return true;
+  if (firedPurchaseOrderIds.has(orderId)) return true;
   const firedKey = `pixel_purchase_${orderId}`;
   try {
     if (localStorage.getItem(firedKey) === 'true' || sessionStorage.getItem(firedKey) === 'true') {
+      firedPurchaseOrderIds.add(orderId);
       return true;
     }
     localStorage.setItem(firedKey, 'true');
     sessionStorage.setItem(firedKey, 'true');
   } catch {
-    /* storage unavailable: rely on caller's in-memory guards */
+    /* storage unavailable: the in-memory Set above still prevents duplicates on this page */
   }
+  firedPurchaseOrderIds.add(orderId);
   return false;
 };
 
@@ -440,18 +446,27 @@ export default function AlgerianWatchLandingPage() {
       }
 
       // META-SAFETY: Fire Meta Pixel Purchase EXACTLY ONCE for real, non-duplicate orders.
-      // Duplicate path (isDuplicate === true) MUST NEVER fire any pixel event.
+      // The server is the single source of truth: it returns trackPurchase=true ONLY
+      // for a newly created order (never for duplicates) together with the
+      // server-computed totalPrice/currency. Duplicate path MUST NEVER fire a pixel event.
       // This is the ONLY trackFBPixel('Purchase') call in the app and it is
       // blocked here + by per-orderId once-guards in isPurchasePixelAlreadyFired().
       const isDuplicateOrder = data.isDuplicate === true;
-      if (data.success === true && !isDuplicateOrder && data.orderId) {
+      if (data.success === true && data.trackPurchase === true && !isDuplicateOrder && data.orderId) {
         const orderId = String(data.orderId);
         if (!isPurchasePixelAlreadyFired(orderId)) {
+          const serverTotal = Number(data.totalPrice);
+          const purchaseValue = Number.isFinite(serverTotal) && serverTotal > 0
+            ? Math.round(serverTotal)
+            : orderPayload.totalPrice;
+          const purchaseCurrency = typeof data.currency === 'string' && /^[A-Z]{3}$/.test(data.currency)
+            ? data.currency
+            : SITE_CONFIG.product.currency;
           trackFBPixel(
             'Purchase',
             {
-              value: orderPayload.totalPrice,
-              currency: SITE_CONFIG.product.currency,
+              value: purchaseValue,
+              currency: purchaseCurrency,
               content_type: 'product',
               content_name: SITE_CONFIG.product.title,
               content_ids: orderPayload.selectedModels.map(m => String(m.modelId)),

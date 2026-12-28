@@ -104,6 +104,7 @@ export async function POST(req: NextRequest) {
         } catch { /* never fail */ }
         return NextResponse.json({
           success: true,
+          trackPurchase: false,
           isDuplicate: true,
           orderId: cached.order.orderId,
           order: cached.order,
@@ -135,6 +136,7 @@ export async function POST(req: NextRequest) {
       console.log(`[AntiSpam] Repeat order (from Google Sheet) for Phone: ${cleanPhone}, original: ${existingSheetOrder.orderId}`);
       return NextResponse.json({
         success: true,
+        trackPurchase: false,
         isDuplicate: true,
         orderId: existingSheetOrder.orderId,
         order: existingSheetOrder,
@@ -263,9 +265,15 @@ export async function POST(req: NextRequest) {
     // Persist phone so repeat orders are blocked forever (survives restarts)
     await recordOrderPhone(cleanPhone, orderId);
 
+    // The client fires Meta Pixel Purchase only when trackPurchase === true.
+    // totalPrice/currency are the server-computed values (same ones stored in the sheet),
+    // so the reported value always matches the real order.
     return NextResponse.json({
       success: true,
+      trackPurchase: true,
       orderId,
+      totalPrice,
+      currency: SITE_CONFIG.product.currency,
       emailSent,
       message: 'تم تأكيد طلبك بنجاح! سنتصل بك هاتفياً في أقرب وقت لتأكيد الشحن.'
     });
