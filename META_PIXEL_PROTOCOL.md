@@ -1,9 +1,9 @@
 # Meta Pixel protocol (authoritative)
 
 Pixel dataset: `1301109644932375` (AFairdz / Affaire DZ). One dataset = one storefront.
-Hardcoded as the authoritative default in `src/lib/config.ts`; the legacy
-`NEXT_PUBLIC_FACEBOOK_PIXEL_ID` env var is intentionally ignored (it still carries the old
-`613015005205444` dataset). Optional rotation override: `NEXT_PUBLIC_META_PIXEL_ID`.
+Hardcoded as the single source of truth in `src/lib/config.ts`. No pixel env var is read:
+`NEXT_PUBLIC_FACEBOOK_PIXEL_ID` (old `613015005205444` dataset) and `NEXT_PUBLIC_META_PIXEL_ID`
+are both ignored.
 
 ## Rules
 

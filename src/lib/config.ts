@@ -96,10 +96,10 @@ export const SITE_CONFIG = {
     'توصيل لجميع الولايات (24–48 ساعة)',
     'ضمان التبديل',
   ],
-  // Authoritative Meta Pixel dataset for this storefront. The legacy
-  // NEXT_PUBLIC_FACEBOOK_PIXEL_ID env var is intentionally NOT read (it still
-  // carries the old dataset and caused events to land in the wrong/noisy pixel).
-  pixelId: (process.env.NEXT_PUBLIC_META_PIXEL_ID || '1301109644932375').trim(),
+  // Authoritative Meta Pixel dataset for this storefront (single source of truth).
+  // No env var is read: legacy NEXT_PUBLIC_FACEBOOK_PIXEL_ID / NEXT_PUBLIC_META_PIXEL_ID
+  // are ignored so the pixel cannot drift between local, preview and production.
+  pixelId: '1301109644932375',
   whatsappNumber: rawWhatsAppNumber.replace(/\D/g, '') || '213673898526',
 } as const;
 
