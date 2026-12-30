@@ -130,7 +130,22 @@ export async function POST(req: NextRequest) {
     // instances/restarts, so also check the authoritative Google Sheet before creating
     // a new order. A phone number that already ordered cannot create another order,
     // another row, another email or another Meta Purchase.
-    const existingSheetOrder = await findExistingOrderByPhone(cleanPhone);
+    // Fail closed: if the sheet cannot be read, reject the order (503) instead of
+    // risking a duplicate row / duplicate Purchase.
+    let existingSheetOrder = null;
+    try {
+      existingSheetOrder = await findExistingOrderByPhone(cleanPhone);
+    } catch (lookupErr) {
+      console.error('[Order Flow] Sheet duplicate lookup failed — order rejected:', lookupErr);
+      return NextResponse.json(
+        {
+          success: false,
+          trackPurchase: false,
+          error: 'تعذر التحقق من قاعدة البيانات حالياً. لم يتم تسجيل الطلب — يرجى المحاولة مرة أخرى.'
+        },
+        { status: 503 }
+      );
+    }
     if (existingSheetOrder) {
       console.log(`[AntiSpam] Repeat order (from Google Sheet) for Phone: ${cleanPhone}, original: ${existingSheetOrder.orderId}`);
       return NextResponse.json({
@@ -220,6 +235,23 @@ export async function POST(req: NextRequest) {
     console.log(`[Order Flow] 1/3 Storing order ${orderId} in Google Sheets & CSV...`);
     const sheetSyncResult = await syncOrderToGoogleSheet(orderData);
 
+    // META/PURCHASE GATE: the order is NOT placed unless the row is confirmed in
+    // Google Sheets. On failure: drop the in-flight cache entry (so the customer
+    // can retry cleanly), send no email, do NOT record the phone, and return 503
+    // with trackPurchase:false so the browser can never fire a Purchase event.
+    if (!sheetSyncResult.success) {
+      orderCache.delete(phoneKey);
+      console.error(`❌ [Order Flow] Order ${orderId} NOT persisted in Google Sheets — aborting (no email, no Purchase)`);
+      return NextResponse.json(
+        {
+          success: false,
+          trackPurchase: false,
+          error: 'تعذر حفظ الطلب في قاعدة البيانات. لم يتم تسجيل الطلب — يرجى إعادة المحاولة.'
+        },
+        { status: 503 }
+      );
+    }
+
     // =========================================================================
     // STEP 2: DISPATCH EMAIL NOTIFICATION TO STORE ADMINS
     // =========================================================================
@@ -260,8 +292,10 @@ export async function POST(req: NextRequest) {
     await recordOrderPhone(cleanPhone, orderId);
 
     // The client fires Meta Pixel Purchase only when trackPurchase === true.
-    // totalPrice is the DZD amount stored in the sheet and shown on the success
-    // screen. No price/value is sent to Meta.
+    // Reaching this line means the order row is confirmed in Google Sheets
+    // (sheetSyncResult.success === true above). totalPrice is the DZD amount
+    // stored in the sheet and shown on the success screen. No price/value is
+    // sent to Meta.
     return NextResponse.json({
       success: true,
       trackPurchase: true,

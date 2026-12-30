@@ -13,11 +13,16 @@ Pixel dataset: `613015005205444` (AFairdz / Affaire DZ). One dataset = one store
    `NEXT_PUBLIC_SITE_URL` host, its own `afairdz-*.vercel.app` aliases, and any host explicitly
    listed in `NEXT_PUBLIC_PIXEL_ALLOWED_HOSTS`. Localhost/preview/foreign hosts get no pixel
    script at all (`src/components/FacebookPixel.tsx`).
-2. **Purchase is fired by the browser only, exactly once per order.**
-   `POST /api/order` returns `trackPurchase: true` + `orderId` + server-computed `totalPrice`
-   (DZD, for the success screen only) ONLY for a newly created order. Duplicate responses
-   (double-click cache, phone guard, sheet duplicate) return `trackPurchase: false` and the
-   original `orderId`.
+2. **Purchase is fired by the browser only, exactly once per placed order - and only
+   after the order is stored in the DB (Google Sheet).**
+   The order is placed only when the row is confirmed appended to Google Sheets
+   (`syncOrderToGoogleSheet()` returns success). `POST /api/order` returns
+   `trackPurchase: true` + `orderId` + server-computed `totalPrice` (DZD, for the success
+   screen only) ONLY then. Duplicate responses (double-click cache, phone guard, sheet
+   duplicate) return `trackPurchase: false` + the original `orderId`. If the Google Sheet
+   append fails, or the duplicate lookup in the sheet fails, the route returns HTTP 503 with
+   `success: false, trackPurchase: false` (no email, no phone record, no Purchase).
+   Failed submissions therefore never count as purchases.
    `src/app/page.tsx` fires `fbq('track','Purchase', { content_type, content_name, content_ids, num_items, order_id }, { eventID: orderId })`
    only when `success === true && trackPurchase === true && !isDuplicate`, and additionally
    guards per `orderId` with an in-memory Set + localStorage/sessionStorage

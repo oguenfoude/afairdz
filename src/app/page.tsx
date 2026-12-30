@@ -440,10 +440,11 @@ export default function AlgerianWatchLandingPage() {
 
       // META-SAFETY: Fire Meta Pixel Purchase EXACTLY ONCE for real, non-duplicate orders.
       // The server is the single source of truth: it returns trackPurchase=true ONLY
-      // for a newly created order (never for duplicates). Duplicate path MUST NEVER fire
-      // a pixel event. No monetary value or currency is sent to Meta - only content
-      // identifiers + order_id/eventID. This is the ONLY trackFBPixel('Purchase') call in
-      // the app and it is blocked here + by per-orderId once-guards in
+      // after a newly created order row is confirmed in Google Sheets (duplicate or
+      // failed DB write returns trackPurchase=false / 503). Duplicate path MUST NEVER
+      // fire a pixel event. No monetary value or currency is sent to Meta - only
+      // content identifiers + order_id/eventID. This is the ONLY trackFBPixel('Purchase')
+      // call in the app and it is blocked here + by per-orderId once-guards in
       // isPurchasePixelAlreadyFired().
       const isDuplicateOrder = data.isDuplicate === true;
       if (data.success === true && data.trackPurchase === true && !isDuplicateOrder && data.orderId) {
@@ -510,6 +511,9 @@ export default function AlgerianWatchLandingPage() {
       }
     } catch (err: unknown) {
       const e = err as Error;
+      // Order was NOT placed (e.g. 503 when the DB write failed): allow lead
+      // tracking again and let the customer retry. No Purchase fired here.
+      isOrderCompletedRef.current = false;
       setErrorMessage(e.message || 'حدث خطأ غير متوقع.');
     } finally {
       isSubmittingRef.current = false;

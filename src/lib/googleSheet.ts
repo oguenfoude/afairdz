@@ -307,7 +307,9 @@ export async function findExistingOrderByPhone(phone: string): Promise<OrderData
       };
     }
   } catch (err) {
-    console.warn('⚠️ [Duplicate Sheet Lookup Error]', err);
+    // Fail closed: callers must NOT treat a failed lookup as "no prior order".
+    console.error('❌ [Duplicate Sheet Lookup Error]', err);
+    throw err;
   }
   return null;
 }
