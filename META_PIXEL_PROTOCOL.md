@@ -1,9 +1,8 @@
 # Meta Pixel protocol (authoritative)
 
 Pixel dataset: `1301109644932375` (AFairdz / Affaire DZ). One dataset = one storefront.
-Hardcoded as the single source of truth in `src/lib/config.ts`. No pixel env var is read:
-`NEXT_PUBLIC_FACEBOOK_PIXEL_ID` (old `613015005205444` dataset) and `NEXT_PUBLIC_META_PIXEL_ID`
-are both ignored.
+Hardcoded as the single source of truth in `src/lib/config.ts`. No pixel env var is read or
+supported; the pixel ID only exists in that one constant.
 
 ## Rules
 

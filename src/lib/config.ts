@@ -96,9 +96,8 @@ export const SITE_CONFIG = {
     'توصيل لجميع الولايات (24–48 ساعة)',
     'ضمان التبديل',
   ],
-  // Authoritative Meta Pixel dataset for this storefront (single source of truth).
-  // No env var is read: legacy NEXT_PUBLIC_FACEBOOK_PIXEL_ID / NEXT_PUBLIC_META_PIXEL_ID
-  // are ignored so the pixel cannot drift between local, preview and production.
+  // Single source of truth for the Meta Pixel dataset. No environment variable
+  // is read for the pixel ID anywhere in the app.
   pixelId: '1301109644932375',
   whatsappNumber: rawWhatsAppNumber.replace(/\D/g, '') || '213673898526',
 } as const;
