@@ -1,11 +1,14 @@
 # Meta Pixel protocol (authoritative)
 
-Pixel dataset: `613015005205444` (AFairdz / Affaire DZ). One dataset = one storefront.
+Pixel dataset: `1301109644932375` (AFairdz / Affaire DZ). One dataset = one storefront.
+Hardcoded as the authoritative default in `src/lib/config.ts`; the legacy
+`NEXT_PUBLIC_FACEBOOK_PIXEL_ID` env var is intentionally ignored (it still carries the old
+`613015005205444` dataset). Optional rotation override: `NEXT_PUBLIC_META_PIXEL_ID`.
 
 ## Rules
 
 1. **One pixel per site.** Only `afairdz.vercel.app` (and its own `afairdz-*.vercel.app`
-   deployment aliases) may send events to `613015005205444`. Never reuse this pixel ID on a
+   deployment aliases) may send events to `1301109644932375`. Never reuse this pixel ID on a
    cloned project/storefront (e.g. `luxestore-puce.vercel.app` is a separate store and must
    never fire into this dataset — it was disabled in the `tiktok` branch's
    `src/components/FacebookPixel.tsx`).

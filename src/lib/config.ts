@@ -96,7 +96,10 @@ export const SITE_CONFIG = {
     'توصيل لجميع الولايات (24–48 ساعة)',
     'ضمان التبديل',
   ],
-  pixelId: (process.env.NEXT_PUBLIC_FACEBOOK_PIXEL_ID || process.env.NEXT_PUBLIC_PIXEL_ID || '').trim(),
+  // Authoritative Meta Pixel dataset for this storefront. The legacy
+  // NEXT_PUBLIC_FACEBOOK_PIXEL_ID env var is intentionally NOT read (it still
+  // carries the old dataset and caused events to land in the wrong/noisy pixel).
+  pixelId: (process.env.NEXT_PUBLIC_META_PIXEL_ID || '1301109644932375').trim(),
   whatsappNumber: rawWhatsAppNumber.replace(/\D/g, '') || '213673898526',
 } as const;
 
